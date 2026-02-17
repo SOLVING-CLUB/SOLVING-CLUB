@@ -1,5 +1,6 @@
-
+import { useLocation } from "wouter";
 import Sidebar from "@/components/sidebar";
+import ProjectSidebar from "@/components/project-sidebar";
 import { MobileNavigation } from "@/components/mobile-navigation";
 import { FadeIn } from "@/components/transition";
 import { GlobalHeader } from "@/components/global-header";
@@ -21,6 +22,10 @@ function TopBar() {
 }
 
 export default function DashboardFrame({ children }: { children: React.ReactNode }) {
+	const [pathname] = useLocation();
+	const projectId = pathname.match(/^\/dashboard\/projects\/([^/#]+)/)?.[1];
+	const isProjectLayout = Boolean(projectId);
+
 	return (
 		<div className="relative min-h-screen">
 			{/* Mobile Navigation */}
@@ -32,10 +37,14 @@ export default function DashboardFrame({ children }: { children: React.ReactNode
 				<div className="grid grid-cols-[64px_1fr] min-h-[calc(100vh-theme(spacing.14))]">
 					{/* Desktop Sidebar */}
 					<div className="sticky top-14 h-[calc(100vh-theme(spacing.14))] overflow-visible relative z-40">
-						<Sidebar />
+						{isProjectLayout ? (
+							<ProjectSidebar projectId={projectId} />
+						) : (
+							<Sidebar />
+						)}
 					</div>
 
-					{/* Desktop Main Content */}
+					{/* Desktop Main Content - large content area when in project layout */}
 					<FadeIn>
 						<main className="relative z-10 p-4 sm:p-6">{children}</main>
 					</FadeIn>

@@ -145,3 +145,11 @@
 .sidebar-scroll:hover::-webkit-scrollbar-track {
   background: transparent;
 }
+
+/* Quill editor sizing */
+.quill-editor .ql-container {
+  min-height: 380px;
+}
+.quill-editor .ql-editor {
+  min-height: 360px;
+}
