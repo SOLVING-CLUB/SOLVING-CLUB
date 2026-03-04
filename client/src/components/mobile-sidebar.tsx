@@ -5,17 +5,16 @@ import { Menu } from "lucide-react";
 import { Link } from "wouter";
 import { useLocation } from "wouter";
 import { cn } from "@/lib/utils";
-import { getSupabaseClient } from "@/lib/supabase";
+import { useAuthActions } from "@convex-dev/auth/react";
 import ThemeToggle from "@/components/theme-toggle";
 import { nav } from "@/components/sidebar";
 
 export default function MobileSidebar() {
-	const pathname = useLocation();
-	const router = useLocation();
-	const supabase = getSupabaseClient();
+	const [pathname, setLocation] = useLocation();
+	const { signOut } = useAuthActions();
 
 	async function onLogout() {
-		await supabase.auth.signOut();
+		await signOut();
 		setLocation("/auth/login");
 	}
 
@@ -33,8 +32,8 @@ export default function MobileSidebar() {
 				<nav className="px-2 py-2 flex-1 overflow-y-auto flex flex-col gap-1">
 					{nav.map((item) => {
 						const isActive = item.href === "/dashboard"
-							? location === "/dashboard"
-							: location === item.href || pathname?.startsWith(`${item.href}/`);
+							? pathname === "/dashboard"
+							: pathname === item.href || pathname?.startsWith(`${item.href}/`);
 						return (
 							<SheetClose asChild key={item.href}>
 								<Link

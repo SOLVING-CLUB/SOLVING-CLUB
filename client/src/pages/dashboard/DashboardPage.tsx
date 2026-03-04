@@ -1,7 +1,7 @@
 
 
-import { useEffect, useState } from "react";
-import { getSupabaseClient } from "@/lib/supabase";
+import { useQuery } from "convex/react";
+import { anyApi } from "convex/server";
 import { Link } from "wouter";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -10,11 +10,11 @@ import { DashboardSkeleton } from "@/components/ui/loading-states";
 import { MobileOptimizedCard, MobileStatsCard } from "@/components/mobile-optimized-card";
 import { MobilePageHeader } from "@/components/mobile-navigation";
 import { toast } from "@/lib/toast";
-import { 
-	Users, 
-	Clock, 
-	BookOpen, 
-	FolderOpen, 
+import {
+	Users,
+	Clock,
+	BookOpen,
+	FolderOpen,
 	User,
 	Calendar,
 	Activity,
@@ -60,119 +60,10 @@ const quickActions = [
 ];
 
 export default function DashboardHome() {
-	const supabase = getSupabaseClient();
-	const [stats, setStats] = useState<DashboardStats>({
-		totalHours: 0,
-		activeProjects: 0,
-		teamMembers: 0,
-		completedTasks: 0,
-	});
-	const [recentActivity, setRecentActivity] = useState<RecentActivity[]>([]);
-	const [upcomingEvents, setUpcomingEvents] = useState<UpcomingEvent[]>([]);
-	const [loading, setLoading] = useState(true);
-
-	useEffect(() => {
-		loadDashboardData();
-	}, []);
-
-	async function loadDashboardData() {
-		setLoading(true);
-		try {
-			const { data: { user } } = await supabase.auth.getUser();
-			if (!user) return;
-
-			// Load stats in parallel
-			const [
-				hoursResult,
-				projectsResult,
-				tasksResult,
-				activityResult
-			] = await Promise.all([
-				// Total hours from calendar availability
-				supabase
-					.from("calendar_availability")
-					.select("start_time, end_time")
-					.eq("user_id", user.id),
-				
-				// Active projects
-				supabase
-					.from("projects")
-					.select("id, status")
-					.eq("owner_id", user.id)
-					.in("status", ["planning", "active"]),
-				
-				// Completed tasks
-				supabase
-					.from("project_tasks")
-					.select("id, status")
-					.eq("assigned_to", user.id)
-					.eq("status", "completed"),
-				
-				// Recent activity (simplified for now)
-				supabase
-					.from("projects")
-					.select("id, name, updated_at")
-					.eq("owner_id", user.id)
-					.order("updated_at", { ascending: false })
-					.limit(4)
-			]);
-
-			// Calculate total hours
-			let totalHours = 0;
-			if (hoursResult.data) {
-				hoursResult.data.forEach(availability => {
-					const start = new Date(`2000-01-01T${availability.start_time}`);
-					const end = new Date(`2000-01-01T${availability.end_time}`);
-					totalHours += (end.getTime() - start.getTime()) / (1000 * 60 * 60);
-				});
-			}
-
-			// Set stats
-			setStats({
-				totalHours: Math.round(totalHours * 10) / 10,
-				activeProjects: projectsResult.data?.length || 0,
-				teamMembers: 1, // For now, just the user
-				completedTasks: tasksResult.data?.length || 0,
-			});
-
-			// Set recent activity
-			if (activityResult.data) {
-				const activities: RecentActivity[] = activityResult.data.map((project, index) => ({
-					id: project.id,
-					type: "project",
-					title: project.name,
-					action: "updated",
-					time: getTimeAgo(project.updated_at),
-					status: "info"
-				}));
-				setRecentActivity(activities);
-			}
-
-			// Set upcoming events (placeholder for now)
-			setUpcomingEvents([]);
-
-		} catch (error) {
-			console.error("Error loading dashboard data:", error);
-			toast.error("Error", "Failed to load dashboard data");
-		} finally {
-			setLoading(false);
-		}
-	}
-
-	function getTimeAgo(dateString: string): string {
-		const now = new Date();
-		const date = new Date(dateString);
-		const diffInHours = Math.floor((now.getTime() - date.getTime()) / (1000 * 60 * 60));
-		
-		if (diffInHours < 1) return "Just now";
-		if (diffInHours < 24) return `${diffInHours} hour${diffInHours > 1 ? 's' : ''} ago`;
-		
-		const diffInDays = Math.floor(diffInHours / 24);
-		if (diffInDays < 7) return `${diffInDays} day${diffInDays > 1 ? 's' : ''} ago`;
-		
-		const diffInWeeks = Math.floor(diffInDays / 7);
-		return `${diffInWeeks} week${diffInWeeks > 1 ? 's' : ''} ago`;
-	}
+	const stats = useQuery(anyApi.dashboard.getDashboardStats as any) as DashboardStats | undefined;
+	const recentActivity: RecentActivity[] = [];
+	const upcomingEvents: UpcomingEvent[] = [];
+	const loading = stats === undefined;
 
 	if (loading) {
 		return <DashboardSkeleton />;
@@ -329,14 +220,13 @@ export default function DashboardHome() {
 									{recentActivity.length > 0 ? (
 										recentActivity.map((activity) => (
 											<div key={activity.id} className="flex items-start gap-3 p-3 rounded-lg hover:bg-accent/50 transition-colors">
-												<div className={`p-1.5 lg:p-2 rounded-full shrink-0 ${
-													activity.status === 'success' ? 'bg-green-100 text-green-600 dark:bg-green-500/20 dark:text-green-400' :
-													activity.status === 'pending' ? 'bg-yellow-100 text-yellow-600 dark:bg-yellow-500/20 dark:text-yellow-400' :
-													'bg-blue-100 text-blue-600 dark:bg-blue-500/20 dark:text-blue-400'
-												}`}> 
+												<div className={`p-1.5 lg:p-2 rounded-full shrink-0 ${activity.status === 'success' ? 'bg-green-100 text-green-600 dark:bg-green-500/20 dark:text-green-400' :
+														activity.status === 'pending' ? 'bg-yellow-100 text-yellow-600 dark:bg-yellow-500/20 dark:text-yellow-400' :
+															'bg-blue-100 text-blue-600 dark:bg-blue-500/20 dark:text-blue-400'
+													}`}>
 													{activity.status === 'success' ? <CheckCircle className="h-3 w-3" /> :
-													 activity.status === 'pending' ? <AlertCircle className="h-3 w-3" /> :
-													 <Star className="h-3 w-3" />}
+														activity.status === 'pending' ? <AlertCircle className="h-3 w-3" /> :
+															<Star className="h-3 w-3" />}
 												</div>
 												<div className="flex-1 min-w-0">
 													<p className="text-sm font-medium truncate">{activity.title}</p>
@@ -408,8 +298,8 @@ export default function DashboardHome() {
 											<span className="text-sm text-muted-foreground">{stats.totalHours}/40h</span>
 										</div>
 										<div className="w-full bg-secondary rounded-full h-2.5 lg:h-2">
-											<div 
-												className="bg-primary h-2.5 lg:h-2 rounded-full transition-all duration-300" 
+											<div
+												className="bg-primary h-2.5 lg:h-2 rounded-full transition-all duration-300"
 												style={{ width: `${Math.min((stats.totalHours / 40) * 100, 100)}%` }}
 											></div>
 										</div>
@@ -420,8 +310,8 @@ export default function DashboardHome() {
 											<span className="text-sm text-muted-foreground">{stats.activeProjects}/10</span>
 										</div>
 										<div className="w-full bg-secondary rounded-full h-2.5 lg:h-2">
-											<div 
-												className="bg-green-500 h-2.5 lg:h-2 rounded-full transition-all duration-300" 
+											<div
+												className="bg-green-500 h-2.5 lg:h-2 rounded-full transition-all duration-300"
 												style={{ width: `${Math.min((stats.activeProjects / 10) * 100, 100)}%` }}
 											></div>
 										</div>
@@ -432,8 +322,8 @@ export default function DashboardHome() {
 											<span className="text-sm text-muted-foreground">{stats.completedTasks}/20</span>
 										</div>
 										<div className="w-full bg-secondary rounded-full h-2.5 lg:h-2">
-											<div 
-												className="bg-blue-500 h-2.5 lg:h-2 rounded-full transition-all duration-300" 
+											<div
+												className="bg-blue-500 h-2.5 lg:h-2 rounded-full transition-all duration-300"
 												style={{ width: `${Math.min((stats.completedTasks / 20) * 100, 100)}%` }}
 											></div>
 										</div>

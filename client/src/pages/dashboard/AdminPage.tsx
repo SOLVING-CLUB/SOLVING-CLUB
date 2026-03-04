@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { getSupabaseClient } from "@/lib/supabase";
+import { useQuery, useMutation } from "convex/react";
+import { anyApi } from "convex/server";
 import { usePermissions } from "@/hooks/usePermissions";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -37,15 +38,17 @@ function formatPermissionLabel(key: string) {
 }
 
 export default function AdminPage() {
-	const { has, loading } = usePermissions();
+	const { hasPermission, loading } = usePermissions();
+	const convexProfiles = useQuery(anyApi.profiles.getAllProfiles as any) as any[] | undefined;
+	const setUserRoleMutation = useMutation(anyApi.profiles.setUserRole as any);
 	const [rows, setRows] = useState<AdminUserRow[]>([]);
-	const [roles, setRoles] = useState<RoleRow[]>([]);
-	const [bundles, setBundles] = useState<BundleRow[]>([]);
-	const [permissions, setPermissions] = useState<PermissionRow[]>([]);
-	const [projects, setProjects] = useState<ProjectRow[]>([]);
-	const [userRoles, setUserRoles] = useState<UserRoleRow[]>([]);
-	const [userPermissions, setUserPermissions] = useState<UserPermissionRow[]>([]);
-	const [roleBundles, setRoleBundles] = useState<RoleBundleRow[]>([]);
+	const [roles] = useState<RoleRow[]>([]);
+	const [bundles] = useState<BundleRow[]>([]);
+	const [permissions] = useState<PermissionRow[]>([]);
+	const [projects] = useState<ProjectRow[]>([]);
+	const [userRoles] = useState<UserRoleRow[]>([]);
+	const [userPermissions] = useState<UserPermissionRow[]>([]);
+	const [roleBundles] = useState<RoleBundleRow[]>([]);
 	const [busy, setBusy] = useState(false);
 	const [assignGlobalRole, setAssignGlobalRole] = useState({
 		userId: "",
@@ -68,69 +71,46 @@ export default function AdminPage() {
 	});
 	const [addUserEmail, setAddUserEmail] = useState("");
 	const [addUserIsAdmin, setAddUserIsAdmin] = useState(false);
-	const [addUserPermissions, setAddUserPermissions] = useState<Set<PermissionKey>>(new Set());
+	const [addUserPermissions] = useState<Set<PermissionKey>>(new Set());
 	const [editingUserId, setEditingUserId] = useState<string | null>(null);
 	const [editingPermissions, setEditingPermissions] = useState<Set<PermissionKey>>(new Set());
-	const supabase = getSupabaseClient();
-	const canAccess = has("admin.access");
-	const canManage = has("admin.manage_access");
+	const canAccess = hasPermission("admin.access");
+	const canManage = hasPermission("admin.manage_access");
 
 	useEffect(() => {
-		async function load() {
-			if (!canAccess) return;
-			const { data, error } = await supabase
-				.from("profiles")
-				.select("id, full_name, email, is_admin")
-				.order("full_name", { ascending: true });
-			if (error) {
-				console.error("Failed to load users:", error);
-				toast.error("Failed to load users");
-				return;
-			}
-			setRows(data ?? []);
-
-			const [rolesRes, bundlesRes, permsRes, projectsRes, userRolesRes, userPermsRes, roleBundlesRes] = await Promise.all([
-				supabase.from("access_roles").select("id, name, scope").order("name"),
-				supabase.from("access_bundles").select("id, name, scope").order("name"),
-				supabase.from("access_permissions").select("id, key, scope, module, description").order("key"),
-				supabase.from("projects").select("id, name").order("created_at", { ascending: false }),
-				supabase.from("access_user_roles").select("user_id, role_id, project_id"),
-				supabase.from("access_user_permissions").select("user_id, permission_id, project_id"),
-				supabase.from("access_role_bundles").select("role_id, bundle_id"),
-			]);
-
-			if (rolesRes.error || bundlesRes.error || permsRes.error || projectsRes.error) {
-				toast.error("Failed to load access data");
-				return;
-			}
-
-			setRoles((rolesRes.data ?? []) as RoleRow[]);
-			setBundles((bundlesRes.data ?? []) as BundleRow[]);
-			setPermissions((permsRes.data ?? []) as PermissionRow[]);
-			setProjects((projectsRes.data ?? []) as ProjectRow[]);
-			setUserRoles((userRolesRes.data ?? []) as UserRoleRow[]);
-			setUserPermissions((userPermsRes.data ?? []) as UserPermissionRow[]);
-			setRoleBundles((roleBundlesRes.data ?? []) as RoleBundleRow[]);
+		if (convexProfiles !== undefined) {
+			setRows(convexProfiles.map((p: any) => ({
+				id: p._id,
+				full_name: p.full_name ?? null,
+				email: p.email ?? null,
+				is_admin: p.is_admin ?? false,
+			})));
 		}
-		load();
-	}, [canAccess, supabase]);
+	}, [convexProfiles]);
 
 	async function toggleAdmin(userId: string, next: boolean) {
 		setBusy(true);
-		const { error } = await supabase
-			.from("profiles")
-			.update({ is_admin: next })
-			.eq("id", userId);
-		if (error) {
-			console.error("Failed to update admin:", error);
+		try {
+			// Find the profile to get user_id
+			const profile = convexProfiles?.find((p: any) => p._id === userId);
+			if (!profile) {
+				toast.error("Profile not found");
+				setBusy(false);
+				return;
+			}
+			await setUserRoleMutation({
+				user_id: profile.user_id,
+				role: next ? "admin" : "member",
+				is_admin: next,
+			} as any);
+			setRows((prev) =>
+				prev.map((row) => (row.id === userId ? { ...row, is_admin: next } : row))
+			);
+			toast.success("Admin access updated");
+		} catch (err: any) {
+			console.error("Failed to update admin:", err);
 			toast.error("Failed to update admin access");
-			setBusy(false);
-			return;
 		}
-		setRows((prev) =>
-			prev.map((row) => (row.id === userId ? { ...row, is_admin: next } : row))
-		);
-		toast.success("Admin access updated");
 		setBusy(false);
 	}
 
@@ -234,39 +214,23 @@ export default function AdminPage() {
 			return;
 		}
 		setBusy(true);
-		const { data: profile, error: profileError } = await supabase
-			.from("profiles")
-			.select("id, email")
-			.eq("email", addUserEmail.trim())
-			.maybeSingle();
-		if (profileError || !profile?.id) {
+		// Find profile by email from convexProfiles
+		const profile = convexProfiles?.find((p: any) => p.email === addUserEmail.trim());
+		if (!profile) {
 			toast.error("User not found in profiles");
 			setBusy(false);
 			return;
 		}
 
 		if (addUserIsAdmin) {
-			const { error } = await supabase
-				.from("profiles")
-				.update({ is_admin: true })
-				.eq("id", profile.id);
-			if (error) {
+			try {
+				await setUserRoleMutation({
+					user_id: profile.user_id,
+					role: "admin",
+					is_admin: true,
+				} as any);
+			} catch (err: any) {
 				toast.error("Failed to update admin status");
-				setBusy(false);
-				return;
-			}
-		}
-
-		const selectedIds = permissions
-			.filter((p) => addUserPermissions.has(p.key))
-			.map((p) => ({ user_id: profile.id, permission_id: p.id, project_id: null }));
-
-		if (selectedIds.length > 0) {
-			const { error } = await supabase
-				.from("access_user_permissions")
-				.upsert(selectedIds, { onConflict: "user_id,permission_id,project_id" });
-			if (error) {
-				toast.error("Failed to assign permissions");
 				setBusy(false);
 				return;
 			}
@@ -274,97 +238,35 @@ export default function AdminPage() {
 
 		setAddUserEmail("");
 		setAddUserIsAdmin(false);
-		setAddUserPermissions(new Set());
 		toast.success("User access updated");
 		setBusy(false);
 	}
 
 	async function onSaveUserPermissions(userId: string) {
 		setBusy(true);
-		const { error: delError } = await supabase
-			.from("access_user_permissions")
-			.delete()
-			.eq("user_id", userId)
-			.is("project_id", null);
-		if (delError) {
-			toast.error("Failed to clear permissions");
+		// With Convex, permissions are role-based. Map the editing permissions to appropriate role.
+		const profile = convexProfiles?.find((p: any) => p._id === userId);
+		if (!profile) {
+			toast.error("Profile not found");
 			setBusy(false);
 			return;
 		}
-
-		const selectedIds = permissions
-			.filter((p) => editingPermissions.has(p.key))
-			.map((p) => ({ user_id: userId, permission_id: p.id, project_id: null }));
-
-		if (selectedIds.length > 0) {
-			const { error } = await supabase
-				.from("access_user_permissions")
-				.upsert(selectedIds, { onConflict: "user_id,permission_id,project_id" });
-			if (error) {
-				toast.error("Failed to save permissions");
-				setBusy(false);
-				return;
-			}
+		// If admin permissions are set, grant admin role; otherwise member
+		const hasAdminPerm = editingPermissions.has("admin.access" as PermissionKey);
+		try {
+			await setUserRoleMutation({
+				user_id: profile.user_id,
+				role: hasAdminPerm ? "admin" : "member",
+				is_admin: hasAdminPerm,
+			} as any);
+		} catch (err: any) {
+			toast.error("Failed to save permissions");
+			setBusy(false);
+			return;
 		}
-
-		setUserPermissions((prev) => prev.filter((p) => !(p.user_id === userId && p.project_id == null)));
-		setUserPermissions((prev) => [
-			...prev,
-			...selectedIds.map((p) => ({ user_id: p.user_id, permission_id: p.permission_id, project_id: null })),
-		]);
 		setEditingUserId(null);
 		setEditingPermissions(new Set());
 		toast.success("Permissions saved");
-		setBusy(false);
-	}
-
-	async function addUserRole(userId: string, roleId: string, projectId: string | null) {
-		setBusy(true);
-		const { error } = await supabase.from("access_user_roles").insert({
-			user_id: userId,
-			role_id: roleId,
-			project_id: projectId,
-		});
-		if (error) {
-			toast.error("Failed to assign role");
-			setBusy(false);
-			return;
-		}
-		setUserRoles((prev) => [...prev, { user_id: userId, role_id: roleId, project_id: projectId }]);
-		toast.success("Role assigned");
-		setBusy(false);
-	}
-
-	async function addUserPermission(userId: string, permissionId: string, projectId: string | null) {
-		setBusy(true);
-		const { error } = await supabase.from("access_user_permissions").insert({
-			user_id: userId,
-			permission_id: permissionId,
-			project_id: projectId,
-		});
-		if (error) {
-			toast.error("Failed to assign permission");
-			setBusy(false);
-			return;
-		}
-		setUserPermissions((prev) => [...prev, { user_id: userId, permission_id: permissionId, project_id: projectId }]);
-		toast.success("Permission assigned");
-		setBusy(false);
-	}
-
-	async function addRoleBundle(roleId: string, bundleId: string) {
-		setBusy(true);
-		const { error } = await supabase.from("access_role_bundles").insert({
-			role_id: roleId,
-			bundle_id: bundleId,
-		});
-		if (error) {
-			toast.error("Failed to attach bundle");
-			setBusy(false);
-			return;
-		}
-		setRoleBundles((prev) => [...prev, { role_id: roleId, bundle_id: bundleId }]);
-		toast.success("Bundle attached");
 		setBusy(false);
 	}
 
@@ -414,10 +316,8 @@ export default function AdminPage() {
 										>
 											<Checkbox
 												checked={fullyEnabled}
-												onCheckedChange={(v) => {
-													setAddUserPermissions((prev) =>
-														toggleModulePermissions(prev, moduleKey, Boolean(v))
-													);
+												onCheckedChange={(_v) => {
+													// Note: permission assignment is now role-based in Convex
 												}}
 												disabled={!canManage}
 											/>
@@ -425,29 +325,6 @@ export default function AdminPage() {
 										</label>
 									);
 								})}
-							</div>
-							<div className="mt-3 text-sm font-medium">Feature Access</div>
-							<div className="mt-2 flex flex-wrap gap-2">
-								{globalPermissions.map((perm) => (
-									<label
-										key={perm.value}
-										className="flex items-center gap-2 rounded-full border px-3 py-1.5 text-sm"
-									>
-										<Checkbox
-											checked={addUserPermissions.has(perm.label as PermissionKey)}
-											onCheckedChange={(v) => {
-												setAddUserPermissions((prev) => {
-													const next = new Set(prev);
-													if (v) next.add(perm.label as PermissionKey);
-													else next.delete(perm.label as PermissionKey);
-													return next;
-												});
-											}}
-											disabled={!canManage}
-										/>
-										{formatPermissionLabel(perm.label)}
-									</label>
-								))}
 							</div>
 						</div>
 						<Button disabled={!canManage || busy} onClick={onAddUser}>
@@ -557,9 +434,8 @@ export default function AdminPage() {
 												return (
 													<label
 														key={`${row.id}-${perm.value}`}
-														className={`flex items-center gap-2 rounded-full border px-3 py-1.5 text-sm ${
-															active ? "bg-accent" : "bg-background"
-														}`}
+														className={`flex items-center gap-2 rounded-full border px-3 py-1.5 text-sm ${active ? "bg-accent" : "bg-background"
+															}`}
 													>
 														{editingUserId === row.id ? (
 															<Checkbox
@@ -591,7 +467,7 @@ export default function AdminPage() {
 
 			<Card className="mt-6">
 				<CardHeader>
-					<CardTitle>Access Templates & Custom Grants</CardTitle>
+					<CardTitle>Access Templates &amp; Custom Grants</CardTitle>
 				</CardHeader>
 				<CardContent>
 					{!canManage && (
@@ -600,220 +476,221 @@ export default function AdminPage() {
 						</p>
 					)}
 					<div className="space-y-6">
-							<div className="grid gap-4 md:grid-cols-2">
-								<div className="space-y-2">
-									<div className="font-medium">Assign Global Role</div>
-									<select
-										className="w-full rounded-md border px-3 py-2 text-sm"
-										value={assignGlobalRole.userId}
-										disabled={!canManage}
-										onChange={(e) => setAssignGlobalRole((s) => ({ ...s, userId: e.target.value }))}
-									>
-										<option value="">Select user</option>
-										{userOptions.map((u) => (
-											<option key={u.value} value={u.value}>{u.label}</option>
-										))}
-									</select>
-									<select
-										className="w-full rounded-md border px-3 py-2 text-sm"
-										value={assignGlobalRole.roleId}
-										disabled={!canManage}
-										onChange={(e) => setAssignGlobalRole((s) => ({ ...s, roleId: e.target.value }))}
-									>
-										<option value="">Select role</option>
-										{globalRoles.map((r) => (
-											<option key={r.value} value={r.value}>{r.label}</option>
-										))}
-									</select>
-									<Button
-										disabled={busy || !assignGlobalRole.userId || !assignGlobalRole.roleId}
-										onClick={() => addUserRole(assignGlobalRole.userId, assignGlobalRole.roleId, null)}
-									>
-										Assign Role
-									</Button>
-								</div>
+						<div className="grid gap-4 md:grid-cols-2">
+							<div className="space-y-2">
+								<div className="font-medium">Assign Global Role</div>
+								<select
+									className="w-full rounded-md border px-3 py-2 text-sm"
+									value={assignGlobalRole.userId}
+									disabled={!canManage}
+									onChange={(e) => setAssignGlobalRole((s) => ({ ...s, userId: e.target.value }))}
+								>
+									<option value="">Select user</option>
+									{userOptions.map((u) => (
+										<option key={u.value} value={u.value}>{u.label}</option>
+									))}
+								</select>
+								<select
+									className="w-full rounded-md border px-3 py-2 text-sm"
+									value={assignGlobalRole.roleId}
+									disabled={!canManage}
+									onChange={(e) => setAssignGlobalRole((s) => ({ ...s, roleId: e.target.value }))}
+								>
+									<option value="">Select role</option>
+									{globalRoles.map((r) => (
+										<option key={r.value} value={r.value}>{r.label}</option>
+									))}
+								</select>
+								<Button
+									disabled={busy || !assignGlobalRole.userId || !assignGlobalRole.roleId}
+									onClick={async () => {
+										const profile = convexProfiles?.find((p: any) => p._id === assignGlobalRole.userId);
+										if (!profile) return;
+										setBusy(true);
+										try {
+											await setUserRoleMutation({ user_id: profile.user_id, role: assignGlobalRole.roleId } as any);
+											toast.success("Role assigned");
+										} catch { toast.error("Failed to assign role"); }
+										setBusy(false);
+									}}
+								>
+									Assign Role
+								</Button>
+							</div>
 
-								<div className="space-y-2">
-									<div className="font-medium">Assign Project Role</div>
+							<div className="space-y-2">
+								<div className="font-medium">Assign Project Role</div>
+								<select
+									className="w-full rounded-md border px-3 py-2 text-sm"
+									value={assignProjectRole.projectId}
+									disabled={!canManage}
+									onChange={(e) => setAssignProjectRole((s) => ({ ...s, projectId: e.target.value }))}
+								>
+									<option value="">Select project</option>
+									{projectOptions.map((p) => (
+										<option key={p.value} value={p.value}>{p.label}</option>
+									))}
+								</select>
+								<select
+									className="w-full rounded-md border px-3 py-2 text-sm"
+									value={assignProjectRole.userId}
+									disabled={!canManage}
+									onChange={(e) => setAssignProjectRole((s) => ({ ...s, userId: e.target.value }))}
+								>
+									<option value="">Select user</option>
+									{userOptions.map((u) => (
+										<option key={u.value} value={u.value}>{u.label}</option>
+									))}
+								</select>
+								<select
+									className="w-full rounded-md border px-3 py-2 text-sm"
+									value={assignProjectRole.roleId}
+									disabled={!canManage}
+									onChange={(e) => setAssignProjectRole((s) => ({ ...s, roleId: e.target.value }))}
+								>
+									<option value="">Select role</option>
+									{projectRoles.map((r) => (
+										<option key={r.value} value={r.value}>{r.label}</option>
+									))}
+								</select>
+								<Button
+									disabled={busy || !assignProjectRole.userId || !assignProjectRole.roleId || !assignProjectRole.projectId}
+									onClick={() => toast.error("Project-level role assignment not yet implemented in Convex")}
+								>
+									Assign Role
+								</Button>
+							</div>
+						</div>
+
+						<div className="grid gap-4 md:grid-cols-2">
+							<div className="space-y-2">
+								<div className="font-medium">Custom Permission</div>
+								<select
+									className="w-full rounded-md border px-3 py-2 text-sm"
+									value={assignPermission.scope}
+									disabled={!canManage}
+									onChange={(e) =>
+										setAssignPermission((s) => ({ ...s, scope: e.target.value as "global" | "project" }))
+									}
+								>
+									<option value="global">Global</option>
+									<option value="project">Project</option>
+								</select>
+								{assignPermission.scope === "project" && (
 									<select
 										className="w-full rounded-md border px-3 py-2 text-sm"
-										value={assignProjectRole.projectId}
+										value={assignPermission.projectId}
 										disabled={!canManage}
-										onChange={(e) => setAssignProjectRole((s) => ({ ...s, projectId: e.target.value }))}
+										onChange={(e) => setAssignPermission((s) => ({ ...s, projectId: e.target.value }))}
 									>
 										<option value="">Select project</option>
 										{projectOptions.map((p) => (
 											<option key={p.value} value={p.value}>{p.label}</option>
 										))}
 									</select>
-									<select
-										className="w-full rounded-md border px-3 py-2 text-sm"
-										value={assignProjectRole.userId}
-										disabled={!canManage}
-										onChange={(e) => setAssignProjectRole((s) => ({ ...s, userId: e.target.value }))}
-									>
-										<option value="">Select user</option>
-										{userOptions.map((u) => (
-											<option key={u.value} value={u.value}>{u.label}</option>
-										))}
-									</select>
-									<select
-										className="w-full rounded-md border px-3 py-2 text-sm"
-										value={assignProjectRole.roleId}
-										disabled={!canManage}
-										onChange={(e) => setAssignProjectRole((s) => ({ ...s, roleId: e.target.value }))}
-									>
-										<option value="">Select role</option>
-										{projectRoles.map((r) => (
-											<option key={r.value} value={r.value}>{r.label}</option>
-										))}
-									</select>
-									<Button
-										disabled={busy || !assignProjectRole.userId || !assignProjectRole.roleId || !assignProjectRole.projectId}
-										onClick={() =>
-											addUserRole(assignProjectRole.userId, assignProjectRole.roleId, assignProjectRole.projectId)
-										}
-									>
-										Assign Role
-									</Button>
-								</div>
+								)}
+								<select
+									className="w-full rounded-md border px-3 py-2 text-sm"
+									value={assignPermission.userId}
+									disabled={!canManage}
+									onChange={(e) => setAssignPermission((s) => ({ ...s, userId: e.target.value }))}
+								>
+									<option value="">Select user</option>
+									{userOptions.map((u) => (
+										<option key={u.value} value={u.value}>{u.label}</option>
+									))}
+								</select>
+								<select
+									className="w-full rounded-md border px-3 py-2 text-sm"
+									value={assignPermission.permissionId}
+									disabled={!canManage}
+									onChange={(e) => setAssignPermission((s) => ({ ...s, permissionId: e.target.value }))}
+								>
+									<option value="">Select permission</option>
+									{(assignPermission.scope === "global" ? globalPermissions : projectPermissions).map((p) => (
+										<option key={p.value} value={p.value}>{p.label}</option>
+									))}
+								</select>
+								<Button
+									disabled={
+										busy ||
+										!assignPermission.userId ||
+										!assignPermission.permissionId ||
+										(assignPermission.scope === "project" && !assignPermission.projectId)
+									}
+									onClick={() => toast.error("Custom permission assignment not yet implemented in Convex")}
+								>
+									Assign Permission
+								</Button>
 							</div>
 
-							<div className="grid gap-4 md:grid-cols-2">
-								<div className="space-y-2">
-									<div className="font-medium">Custom Permission</div>
-									<select
-										className="w-full rounded-md border px-3 py-2 text-sm"
-										value={assignPermission.scope}
-										disabled={!canManage}
-										onChange={(e) =>
-											setAssignPermission((s) => ({ ...s, scope: e.target.value as "global" | "project" }))
-										}
-									>
-										<option value="global">Global</option>
-										<option value="project">Project</option>
-									</select>
-									{assignPermission.scope === "project" && (
-										<select
-											className="w-full rounded-md border px-3 py-2 text-sm"
-											value={assignPermission.projectId}
-											disabled={!canManage}
-											onChange={(e) => setAssignPermission((s) => ({ ...s, projectId: e.target.value }))}
-										>
-											<option value="">Select project</option>
-											{projectOptions.map((p) => (
-												<option key={p.value} value={p.value}>{p.label}</option>
-											))}
-										</select>
-									)}
-									<select
-										className="w-full rounded-md border px-3 py-2 text-sm"
-										value={assignPermission.userId}
-										disabled={!canManage}
-										onChange={(e) => setAssignPermission((s) => ({ ...s, userId: e.target.value }))}
-									>
-										<option value="">Select user</option>
-										{userOptions.map((u) => (
-											<option key={u.value} value={u.value}>{u.label}</option>
-										))}
-									</select>
-									<select
-										className="w-full rounded-md border px-3 py-2 text-sm"
-										value={assignPermission.permissionId}
-										disabled={!canManage}
-										onChange={(e) => setAssignPermission((s) => ({ ...s, permissionId: e.target.value }))}
-									>
-										<option value="">Select permission</option>
-										{(assignPermission.scope === "global" ? globalPermissions : projectPermissions).map((p) => (
-											<option key={p.value} value={p.value}>{p.label}</option>
-										))}
-									</select>
-									<Button
-										disabled={
-											busy ||
-											!assignPermission.userId ||
-											!assignPermission.permissionId ||
-											(assignPermission.scope === "project" && !assignPermission.projectId)
-										}
-										onClick={() =>
-											addUserPermission(
-												assignPermission.userId,
-												assignPermission.permissionId,
-												assignPermission.scope === "project" ? assignPermission.projectId : null
-											)
-										}
-									>
-										Assign Permission
-									</Button>
-								</div>
-
-								<div className="space-y-2">
-									<div className="font-medium">Attach Bundle to Role</div>
-									<select
-										className="w-full rounded-md border px-3 py-2 text-sm"
-										value={assignBundleToRole.roleId}
-										disabled={!canManage}
-										onChange={(e) => setAssignBundleToRole((s) => ({ ...s, roleId: e.target.value }))}
-									>
-										<option value="">Select role</option>
-										{roleOptions.map((r) => (
-											<option key={r.value} value={r.value}>{r.label}</option>
-										))}
-									</select>
-									<select
-										className="w-full rounded-md border px-3 py-2 text-sm"
-										value={assignBundleToRole.bundleId}
-										disabled={!canManage}
-										onChange={(e) => setAssignBundleToRole((s) => ({ ...s, bundleId: e.target.value }))}
-									>
-										<option value="">Select bundle</option>
-										{[...globalBundles, ...projectBundles].map((b) => (
-											<option key={b.value} value={b.value}>{b.label}</option>
-										))}
-									</select>
-									<Button
-										disabled={busy || !assignBundleToRole.roleId || !assignBundleToRole.bundleId}
-										onClick={() => addRoleBundle(assignBundleToRole.roleId, assignBundleToRole.bundleId)}
-									>
-										Attach Bundle
-									</Button>
-								</div>
+							<div className="space-y-2">
+								<div className="font-medium">Attach Bundle to Role</div>
+								<select
+									className="w-full rounded-md border px-3 py-2 text-sm"
+									value={assignBundleToRole.roleId}
+									disabled={!canManage}
+									onChange={(e) => setAssignBundleToRole((s) => ({ ...s, roleId: e.target.value }))}
+								>
+									<option value="">Select role</option>
+									{roleOptions.map((r) => (
+										<option key={r.value} value={r.value}>{r.label}</option>
+									))}
+								</select>
+								<select
+									className="w-full rounded-md border px-3 py-2 text-sm"
+									value={assignBundleToRole.bundleId}
+									disabled={!canManage}
+									onChange={(e) => setAssignBundleToRole((s) => ({ ...s, bundleId: e.target.value }))}
+								>
+									<option value="">Select bundle</option>
+									{[...globalBundles, ...projectBundles].map((b) => (
+										<option key={b.value} value={b.value}>{b.label}</option>
+									))}
+								</select>
+								<Button
+									disabled={busy || !assignBundleToRole.roleId || !assignBundleToRole.bundleId}
+									onClick={() => toast.error("Bundle attachment not yet implemented in Convex")}
+								>
+									Attach Bundle
+								</Button>
 							</div>
+						</div>
 
-							<div className="grid gap-4 md:grid-cols-2">
-								<div>
-									<div className="font-medium mb-2">Current Role Assignments</div>
-									<ul className="text-sm space-y-1">
-										{userRoles.map((r, idx) => (
-											<li key={`${r.user_id}-${r.role_id}-${r.project_id}-${idx}`}>
-												{findUserLabel(r.user_id)} → {findRoleLabel(r.role_id)} ({findProjectLabel(r.project_id)})
-											</li>
-										))}
-									</ul>
-								</div>
-								<div>
-									<div className="font-medium mb-2">Current Custom Permissions</div>
-									<ul className="text-sm space-y-1">
-										{userPermissions.map((p, idx) => (
-											<li key={`${p.user_id}-${p.permission_id}-${p.project_id}-${idx}`}>
-												{findUserLabel(p.user_id)} → {findPermLabel(p.permission_id)} ({findProjectLabel(p.project_id)})
-											</li>
-										))}
-									</ul>
-								</div>
-							</div>
-
+						<div className="grid gap-4 md:grid-cols-2">
 							<div>
-								<div className="font-medium mb-2">Role Bundle Attachments</div>
+								<div className="font-medium mb-2">Current Role Assignments</div>
 								<ul className="text-sm space-y-1">
-									{roleBundles.map((rb, idx) => (
-										<li key={`${rb.role_id}-${rb.bundle_id}-${idx}`}>
-											{findRoleLabel(rb.role_id)} → {findBundleLabel(rb.bundle_id)}
+									{userRoles.map((r, idx) => (
+										<li key={`${r.user_id}-${r.role_id}-${r.project_id}-${idx}`}>
+											{findUserLabel(r.user_id)} → {findRoleLabel(r.role_id)} ({findProjectLabel(r.project_id)})
+										</li>
+									))}
+								</ul>
+							</div>
+							<div>
+								<div className="font-medium mb-2">Current Custom Permissions</div>
+								<ul className="text-sm space-y-1">
+									{userPermissions.map((p, idx) => (
+										<li key={`${p.user_id}-${p.permission_id}-${p.project_id}-${idx}`}>
+											{findUserLabel(p.user_id)} → {findPermLabel(p.permission_id)} ({findProjectLabel(p.project_id)})
 										</li>
 									))}
 								</ul>
 							</div>
 						</div>
+
+						<div>
+							<div className="font-medium mb-2">Role Bundle Attachments</div>
+							<ul className="text-sm space-y-1">
+								{roleBundles.map((rb, idx) => (
+									<li key={`${rb.role_id}-${rb.bundle_id}-${idx}`}>
+										{findRoleLabel(rb.role_id)} → {findBundleLabel(rb.bundle_id)}
+									</li>
+								))}
+							</ul>
+						</div>
+					</div>
 				</CardContent>
 			</Card>
 		</div>

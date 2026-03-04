@@ -1,23 +1,18 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Bell, CheckCheck } from 'lucide-react';
 import { useNotifications } from '@/hooks/useNotifications';
-import {
-  markNotificationAsRead,
-  markAllNotificationsAsRead,
-  type Notification,
-} from '@/lib/api/notifications';
+import type { Notification } from '@/lib/api/notifications';
 import { formatDistanceToNow } from 'date-fns';
 import { Link } from 'wouter';
-import { getSupabaseClient } from '@/lib/supabase';
+
 
 export default function NotificationsPage() {
-  const { notifications, unreadCount, refreshNotifications } = useNotifications();
+  const { notifications, unreadCount, markAsRead, markAllAsRead } = useNotifications();
   const [filter, setFilter] = useState<'all' | 'unread'>('all');
-  const supabase = getSupabaseClient();
 
   const filteredNotifications =
     filter === 'unread'
@@ -26,8 +21,7 @@ export default function NotificationsPage() {
 
   const handleMarkAsRead = async (notificationId: string) => {
     try {
-      await markNotificationAsRead(notificationId);
-      await refreshNotifications();
+      await markAsRead(notificationId);
     } catch (error) {
       console.error('Error marking notification as read', error);
     }
@@ -35,8 +29,7 @@ export default function NotificationsPage() {
 
   const handleMarkAllAsRead = async () => {
     try {
-      await markAllNotificationsAsRead();
-      await refreshNotifications();
+      await markAllAsRead();
     } catch (error) {
       console.error('Error marking all notifications as read', error);
     }
@@ -46,19 +39,8 @@ export default function NotificationsPage() {
     if (!notification.is_read) {
       await handleMarkAsRead(notification.id);
     }
-
-    // Navigate based on notification type
     if (notification.related_type === 'meeting' && notification.related_id) {
-      // Get project_id from the meeting
-      const { data: meeting } = await supabase
-        .from('project_meetings')
-        .select('project_id')
-        .eq('id', notification.related_id)
-        .single();
-
-      if (meeting) {
-        window.location.href = `/dashboard/projects/${meeting.project_id}#meetings`;
-      }
+      window.location.href = '/dashboard/projects';
     }
   };
 
@@ -137,9 +119,8 @@ export default function NotificationsPage() {
                 {filteredNotifications.map((notification) => (
                   <div
                     key={notification.id}
-                    className={`p-4 border rounded-lg hover:bg-muted/50 transition-colors cursor-pointer ${
-                      !notification.is_read ? 'bg-muted/30 border-primary/20' : ''
-                    }`}
+                    className={`p-4 border rounded-lg hover:bg-muted/50 transition-colors cursor-pointer ${!notification.is_read ? 'bg-muted/30 border-primary/20' : ''
+                      }`}
                     onClick={() => handleNotificationClick(notification)}
                   >
                     <div className="flex items-start gap-3">

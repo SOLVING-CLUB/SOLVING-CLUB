@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { getSupabaseClient } from "@/lib/supabase";
+import { useAuthActions } from "@convex-dev/auth/react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -12,7 +12,7 @@ import { Eye, EyeOff, Loader2, Check, X } from "lucide-react";
 
 export default function SignupPage() {
 	const [, setLocation] = useLocation();
-	const supabase = getSupabaseClient();
+	const { signIn } = useAuthActions();
 	const [email, setEmail] = useState("");
 	const [password, setPassword] = useState("");
 	const [confirmPassword, setConfirmPassword] = useState("");
@@ -27,7 +27,7 @@ export default function SignupPage() {
 	async function onSignup(e: React.FormEvent) {
 		e.preventDefault();
 		setErrors({});
-		
+
 		const validation = validateForm(signupSchema, { email, password, confirmPassword, fullName });
 		if (!validation.success) {
 			setErrors(validation.errors || {});
@@ -36,39 +36,20 @@ export default function SignupPage() {
 
 		setLoading(true);
 		try {
-			const { data: authData, error: authError } = await supabase.auth.signUp({ 
-				email, 
+			const result = await signIn("password", {
+				email,
 				password,
-				options: {
-					data: {
-						full_name: fullName
-					}
-				}
+				name: fullName,
+				flow: "signUp",
 			});
-			
-			if (authError) {
-				toast.error("Signup Failed", authError.message || "An error occurred during signup. Please try again.");
+
+			if (!result.signingIn) {
+				toast.error("Signup Failed", "An error occurred during signup. Please try again.");
 				return;
 			}
 
-			if (authData.user) {
-				const { error: profileError } = await supabase
-					.from("profiles")
-					.upsert({
-						id: authData.user.id,
-						full_name: fullName,
-						email: email
-					}, {
-						onConflict: 'id'
-					});
-
-				if (profileError) {
-					toast.warning("Profile Setup Incomplete", "Your account was created, but profile setup failed. You can complete it later.");
-				}
-			}
-
-			toast.success("Account Created!", "Please check your email to confirm your account.");
-			setLocation("/auth/login");
+			toast.success("Account Created!", "Your account has been created.");
+			setLocation("/dashboard");
 		} catch (error) {
 			const errorMessage = error instanceof Error ? error.message : "An unexpected error occurred. Please try again.";
 			toast.error("Signup Failed", errorMessage);
@@ -86,14 +67,14 @@ export default function SignupPage() {
 			<form onSubmit={onSignup} className="space-y-4">
 				<div className="space-y-2">
 					<Label htmlFor="fullName">Full Name</Label>
-					<Input 
-						id="fullName" 
-						type="text" 
-						value={fullName} 
-						onChange={(e) => setFullName(e.target.value)} 
+					<Input
+						id="fullName"
+						type="text"
+						value={fullName}
+						onChange={(e) => setFullName(e.target.value)}
 						className={errors.fullName ? "border-red-500" : ""}
 						placeholder="Enter your full name"
-						required 
+						required
 					/>
 					{errors.fullName && (
 						<p className="text-sm text-red-600">{errors.fullName[0]}</p>
@@ -101,14 +82,14 @@ export default function SignupPage() {
 				</div>
 				<div className="space-y-2">
 					<Label htmlFor="email">Email</Label>
-					<Input 
-						id="email" 
-						type="email" 
-						value={email} 
-						onChange={(e) => setEmail(e.target.value)} 
+					<Input
+						id="email"
+						type="email"
+						value={email}
+						onChange={(e) => setEmail(e.target.value)}
 						className={errors.email ? "border-red-500" : ""}
 						placeholder="Enter your email"
-						required 
+						required
 					/>
 					{errors.email && (
 						<p className="text-sm text-red-600">{errors.email[0]}</p>
@@ -117,13 +98,13 @@ export default function SignupPage() {
 				<div className="space-y-2">
 					<Label htmlFor="password">Password</Label>
 					<div className="relative">
-						<Input 
-							id="password" 
-							type={showPassword ? "text" : "password"} 
-							value={password} 
-							onChange={(e) => setPassword(e.target.value)} 
+						<Input
+							id="password"
+							type={showPassword ? "text" : "password"}
+							value={password}
+							onChange={(e) => setPassword(e.target.value)}
 							className={errors.password ? "border-red-500 pr-10" : "pr-10"}
-							required 
+							required
 						/>
 						<button
 							type="button"
@@ -159,13 +140,13 @@ export default function SignupPage() {
 				<div className="space-y-2">
 					<Label htmlFor="confirmPassword">Confirm Password</Label>
 					<div className="relative">
-						<Input 
-							id="confirmPassword" 
-							type={showConfirmPassword ? "text" : "password"} 
-							value={confirmPassword} 
-							onChange={(e) => setConfirmPassword(e.target.value)} 
+						<Input
+							id="confirmPassword"
+							type={showConfirmPassword ? "text" : "password"}
+							value={confirmPassword}
+							onChange={(e) => setConfirmPassword(e.target.value)}
 							className={errors.confirmPassword ? "border-red-500 pr-10" : "pr-10"}
-							required 
+							required
 						/>
 						<button
 							type="button"

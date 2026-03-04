@@ -10,29 +10,35 @@ export default defineConfig({
     react(),
     tailwindcss(),
     nodePolyfills({
-      // Whether to polyfill `node:` protocol imports.
       protocolImports: true,
-      // Explicitly include the polyfills we need
       globals: {
         Buffer: true,
         global: true,
         process: true,
       },
-      // Include specific Node.js modules
       include: ['events', 'util', 'stream', 'buffer', 'process'],
     }),
   ],
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
+      '@convex': path.resolve(__dirname, '../convex/_generated'),
+      // Force all convex/react and @convex-dev/auth imports to use the
+      // client-local copies so there is never more than one instance.
+      'convex/react': path.resolve(__dirname, './node_modules/convex/react'),
+      'convex/browser': path.resolve(__dirname, './node_modules/convex/browser'),
+      'convex/server': path.resolve(__dirname, './node_modules/convex/server'),
+      'convex/values': path.resolve(__dirname, './node_modules/convex/values'),
+      '@convex-dev/auth': path.resolve(__dirname, './node_modules/@convex-dev/auth'),
     },
+    dedupe: ['react', 'react-dom', 'react/jsx-runtime', 'convex', '@convex-dev/auth'],
   },
   define: {
     global: 'globalThis',
     'process.env': {},
   },
   optimizeDeps: {
-    include: ['simple-peer'],
+    include: ['convex/react', '@convex-dev/auth/react'],
     esbuildOptions: {
       define: {
         global: 'globalThis',
@@ -43,7 +49,7 @@ export default defineConfig({
     outDir: '../dist/public',
     emptyOutDir: true,
     commonjsOptions: {
-      include: [/simple-peer/, /node_modules/],
+      include: [/node_modules/],
     },
   },
   server: {

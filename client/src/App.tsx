@@ -1,8 +1,8 @@
 import { Switch, Route, useLocation, Redirect } from "wouter";
 import { ThemeProvider } from "next-themes";
 import { SimpleToaster } from "@/components/ui/simple-toaster";
-import { useEffect, useState } from "react";
-import { getSupabaseClient } from "@/lib/supabase";
+import { useEffect } from "react";
+import { useConvexAuth } from "convex/react";
 import DashboardFrame from "@/components/dashboard-frame";
 
 // Auth Pages
@@ -28,24 +28,18 @@ import { usePermissions } from "@/hooks/usePermissions";
 import type { PermissionKey } from "@/lib/access/permissions";
 
 
-// Protected Route Wrapper
+// Protected Route Wrapper — uses Convex auth state
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
-  const [location, setLocation] = useLocation();
-  const [checking, setChecking] = useState(true);
-  const [hasSession, setHasSession] = useState(false);
+  const [, setLocation] = useLocation();
+  const { isAuthenticated, isLoading } = useConvexAuth();
 
   useEffect(() => {
-    const supabase = getSupabaseClient();
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setHasSession(!!session);
-      setChecking(false);
-      if (!session) {
-        setLocation("/auth/login");
-      }
-    });
-  }, []);
+    if (!isLoading && !isAuthenticated) {
+      setLocation("/auth/login");
+    }
+  }, [isAuthenticated, isLoading, setLocation]);
 
-  if (checking) {
+  if (isLoading) {
     return (
       <div className="flex items-center justify-center min-h-screen">
         <div className="text-center">
@@ -56,7 +50,7 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
     );
   }
 
-  if (!hasSession) {
+  if (!isAuthenticated) {
     return null;
   }
 
@@ -78,7 +72,6 @@ function AccessDenied({ message }: { message?: string }) {
 
 function PermissionGate({
   permissions,
-  projectId,
   mode = "all",
   children,
 }: {
@@ -87,7 +80,7 @@ function PermissionGate({
   mode?: "all" | "any";
   children: React.ReactNode;
 }) {
-  const { has, loading } = usePermissions(projectId ?? null);
+  const { hasPermission, hasAnyPermission, loading } = usePermissions();
   const required = Array.isArray(permissions) ? permissions : [permissions];
 
   if (loading) {
@@ -102,7 +95,8 @@ function PermissionGate({
   }
 
   const allowed =
-    mode === "any" ? required.some((perm) => has(perm)) : required.every((perm) => has(perm));
+    mode === "any" ? hasAnyPermission(...required) : required.every((perm) => hasPermission(perm));
+
   if (!allowed) {
     return <AccessDenied />;
   }
@@ -112,36 +106,19 @@ function PermissionGate({
 
 function App() {
   const [location, setLocation] = useLocation();
-  const [loading, setLoading] = useState(true);
+  const { isAuthenticated, isLoading } = useConvexAuth();
 
+  // Redirect once auth state is known
   useEffect(() => {
-    // Check authentication on mount
-    const supabase = getSupabaseClient();
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setLoading(false);
-      if (!session && !location.startsWith('/auth')) {
-        setLocation('/auth/login');
-      } else if (session && location.startsWith('/auth') && !location.includes('update-password')) {
-        setLocation('/dashboard');
-      }
-    });
+    if (isLoading) return;
+    if (!isAuthenticated && !location.startsWith('/auth')) {
+      setLocation('/auth/login');
+    } else if (isAuthenticated && location.startsWith('/auth') && !location.includes('update-password')) {
+      setLocation('/dashboard');
+    }
+  }, [isAuthenticated, isLoading, location, setLocation]);
 
-    // Listen for auth changes
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
-      // Only redirect if we're not already on the correct page
-      if (!session && !location.startsWith('/auth')) {
-        setLocation('/auth/login');
-      } else if (session && location.startsWith('/auth') && !location.includes('update-password')) {
-        setLocation('/dashboard');
-      }
-    });
-
-    return () => {
-      subscription.unsubscribe();
-    };
-  }, [location, setLocation]);
-
-  if (loading) {
+  if (isLoading) {
     return (
       <div className="flex items-center justify-center min-h-screen">
         <div className="text-center">

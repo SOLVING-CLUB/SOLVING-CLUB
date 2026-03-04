@@ -1,120 +1,36 @@
-import { getSupabaseClient } from '@/lib/supabase';
+// Task Comments API — backed by Convex
+import { ConvexReactClient } from 'convex/react';
+import { anyApi } from 'convex/server';
 import type { TaskComment } from '@/lib/types/project-tasks';
 
-const supabase = getSupabaseClient();
+const convexUrl = import.meta.env.VITE_CONVEX_URL!;
+const convex = new ConvexReactClient(convexUrl);
 
-/**
- * Get comments for a task
- */
+const commentsApi = {
+  getTaskComments: anyApi.taskComments.getTaskComments,
+  createTaskComment: anyApi.taskComments.createTaskComment,
+  updateTaskComment: anyApi.taskComments.updateTaskComment,
+  deleteTaskComment: anyApi.taskComments.deleteTaskComment,
+};
+
 export async function getTaskComments(taskId: string): Promise<TaskComment[]> {
-  const { data, error } = await supabase
-    .from('project_task_comments')
-    .select('*')
-    .eq('task_id', taskId)
-    .order('created_at', { ascending: true });
-
-  if (error) {
-    console.error('Error fetching task comments', error);
-    throw error;
-  }
-
-  // Enrich with user data
-  const comments = (data || []) as TaskComment[];
-  const userIds = new Set(comments.map(c => c.user_id));
-
-  if (userIds.size === 0) return comments;
-
-  const { data: profiles } = await supabase
-    .from('profiles')
-    .select('id, full_name, avatar_url')
-    .in('id', Array.from(userIds));
-
-  const profileMap = new Map(
-    (profiles || []).map(p => [p.id, { id: p.id, full_name: p.full_name, avatar_url: p.avatar_url }])
-  );
-
-  return comments.map(comment => ({
-    ...comment,
-    user: profileMap.get(comment.user_id),
-  }));
+  const data = await convex.query(commentsApi.getTaskComments, { task_id: taskId as any });
+  return ((data ?? []) as any[]).map((c: any) => ({ ...c, id: c._id })) as TaskComment[];
 }
 
-/**
- * Create a comment
- */
 export async function createTaskComment(taskId: string, comment: string): Promise<TaskComment> {
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) throw new Error('Not authenticated');
-
-  const { data, error } = await supabase
-    .from('project_task_comments')
-    .insert({
-      task_id: taskId,
-      user_id: user.id,
-      comment,
-    })
-    .select()
-    .single();
-
-  if (error) {
-    console.error('Error creating comment', error);
-    throw error;
-  }
-
-  // Enrich with user data
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('id, full_name, avatar_url')
-    .eq('id', user.id)
-    .single();
-
-  return {
-    ...data,
-    user: profile ? { id: profile.id, full_name: profile.full_name, avatar_url: profile.avatar_url } : undefined,
-  } as TaskComment;
+  const result = await convex.mutation(commentsApi.createTaskComment, {
+    task_id: taskId as any,
+    comment,
+  }) as any;
+  return { ...result, id: result._id } as TaskComment;
 }
 
-/**
- * Update a comment
- */
 export async function updateTaskComment(commentId: string, comment: string): Promise<TaskComment> {
-  const { data, error } = await supabase
-    .from('project_task_comments')
-    .update({ comment })
-    .eq('id', commentId)
-    .select()
-    .single();
-
-  if (error) {
-    console.error('Error updating comment', error);
-    throw error;
-  }
-
-  // Enrich with user data
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('id, full_name, avatar_url')
-    .eq('id', data.user_id)
-    .single();
-
-  return {
-    ...data,
-    user: profile ? { id: profile.id, full_name: profile.full_name, avatar_url: profile.avatar_url } : undefined,
-  } as TaskComment;
+  await convex.mutation(commentsApi.updateTaskComment, { id: commentId as any, comment });
+  return { id: commentId, _id: commentId, comment } as any;
 }
 
-/**
- * Delete a comment
- */
 export async function deleteTaskComment(commentId: string): Promise<void> {
-  const { error } = await supabase
-    .from('project_task_comments')
-    .delete()
-    .eq('id', commentId);
-
-  if (error) {
-    console.error('Error deleting comment', error);
-    throw error;
-  }
+  await convex.mutation(commentsApi.deleteTaskComment, { id: commentId as any });
 }
-

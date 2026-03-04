@@ -1,6 +1,7 @@
 
 import { useEffect, useState } from "react";
-import { getSupabaseClient } from "@/lib/supabase";
+import { useQuery, useMutation } from "convex/react";
+import { anyApi } from "convex/server";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
@@ -110,13 +111,40 @@ function renderSectionContent(content: Record<string, unknown>): React.ReactNode
 }
 
 export default function ProfilePage() {
-	const supabase = getSupabaseClient();
+	const profileData = useQuery(anyApi.profiles.getMyProfile as any) as any;
+	const profileSectionsData = useQuery(anyApi.profiles.getMyProfileSections as any) as ProfileSection[] | undefined;
+	const updateProfileMutation = useMutation(anyApi.profiles.updateMyProfile as any);
+	const upsertSectionMutation = useMutation(anyApi.profiles.upsertMyProfileSection as any);
+	const deleteSectionMutation = useMutation(anyApi.profiles.deleteMyProfileSection as any);
+
 	const [profile, setProfile] = useState<Profile | null>(null);
 	const [loading, setLoading] = useState(false);
 	const [initialLoading, setInitialLoading] = useState(true);
 	const [sections, setSections] = useState<ProfileSection[]>([]);
 	const [editingKey, setEditingKey] = useState<string | null>(null);
 	const [isEditMode, setIsEditMode] = useState(false);
+
+	useEffect(() => {
+		if (profileData !== undefined) {
+			setProfile(profileData ? {
+				id: profileData._id,
+				full_name: profileData.full_name ?? null,
+				avatar_url: profileData.avatar_url ?? null,
+				career_focus: profileData.career_focus ?? null,
+				skills: profileData.skills ?? [],
+				experience: profileData.experience ?? null,
+				current_status: profileData.current_status ?? null,
+				portfolio: profileData.portfolio ?? null,
+			} : null);
+			setInitialLoading(false);
+		}
+	}, [profileData]);
+
+	useEffect(() => {
+		if (profileSectionsData !== undefined) {
+			setSections(profileSectionsData as ProfileSection[]);
+		}
+	}, [profileSectionsData]);
 
 	function getSection<T = Record<string, unknown>>(key: string): (Omit<ProfileSection, 'content'> & { content: T }) | undefined {
 		const found = sections.find((s) => s.key === key);
@@ -137,78 +165,48 @@ export default function ProfilePage() {
 		return [];
 	}
 
-	useEffect(() => {
-		(async () => {
-			const {
-				data: { user },
-			} = await supabase.auth.getUser();
-			if (!user) return;
-			const { data, error } = await supabase.from("profiles").select("*").eq("id", user.id).maybeSingle();
-			if (error) {
-				toast.error("Error", error.message);
-				setInitialLoading(false);
-				return;
-			}
-			setProfile(
-				data ?? {
-					id: user.id,
-					full_name: user.user_metadata?.full_name ?? null,
-					avatar_url: user.user_metadata?.avatar_url ?? null,
-					career_focus: null,
-					skills: [],
-					experience: null,
-					current_status: null,
-					portfolio: null,
-				}
-			);
-			const { data: secs } = await supabase
-				.from("profile_sections")
-				.select("id, key, title, type, position, content")
-				.eq("user_id", user.id)
-				.order("position", { ascending: true });
-			if (secs) setSections(secs as ProfileSection[]);
-			setInitialLoading(false);
-		})();
-	}, [supabase]);
-
 	async function onSave(e: React.FormEvent<HTMLFormElement>) {
 		e.preventDefault();
 		if (!profile) return;
 		setLoading(true);
-		const { error } = await supabase.from("profiles").upsert(profile, { onConflict: "id" });
-		setLoading(false);
-		if (error) return toast.error("Error", error.message);
-		toast.success("Profile saved", "Your profile has been updated successfully.");
+		try {
+			await updateProfileMutation({
+				full_name: profile.full_name,
+				career_focus: profile.career_focus,
+				skills: profile.skills,
+				experience: profile.experience,
+				current_status: profile.current_status,
+				portfolio: profile.portfolio,
+			} as any);
+			toast.success("Profile saved", "Your profile has been updated successfully.");
+		} catch (err: any) {
+			toast.error("Error", err?.message ?? "Failed to save profile");
+		} finally {
+			setLoading(false);
+		}
 	}
 
 	async function upsertSection(next: ProfileSection) {
 		setLoading(true);
-		const {
-			data: { user },
-		} = await supabase.auth.getUser();
-		if (!user) return setLoading(false);
-		const payload = {
-			id: next.id || undefined,
-			user_id: user.id,
-			key: next.key,
-			title: next.title,
-			type: next.type,
-			position: next.position ?? 0,
-			content: next.content ?? {},
-		};
-		const { data, error } = await supabase
-			.from("profile_sections")
-							.upsert(payload, { onConflict: "user_id,key" })
-			.select();
-		setLoading(false);
-		if (error) return toast.error("Error", error.message);
-		if (data && data[0]) {
+		try {
+			const result = await upsertSectionMutation({
+				key: next.key,
+				title: next.title,
+				type: next.type,
+				position: next.position ?? 0,
+				content: next.content ?? {},
+			} as any);
+			const updatedSection = { ...next, id: result as string };
 			setSections((prev) => {
-				const others = prev.filter((s) => s.key !== data[0].key);
-				return [...others, data[0]].sort((a, b) => a.position - b.position);
+				const others = prev.filter((s) => s.key !== next.key);
+				return [...others, updatedSection].sort((a, b) => a.position - b.position);
 			});
 			setEditingKey(null);
 			toast.success("Section updated", `${next.title} has been updated successfully.`);
+		} catch (err: any) {
+			toast.error("Error", err?.message ?? "Failed to save section");
+		} finally {
+			setLoading(false);
 		}
 	}
 
@@ -218,7 +216,7 @@ export default function ProfilePage() {
 
 	return (
 		<div className="w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
-									{/* Header */}
+			{/* Header */}
 			<Card className="mb-6">
 				<CardHeader className="pb-4">
 					<div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
@@ -227,11 +225,11 @@ export default function ProfilePage() {
 								<User2 className="h-6 w-6" />
 								Your Profile
 							</CardTitle>
-					<CardDescription>Manage your personal information and career details.</CardDescription>
+							<CardDescription>Manage your personal information and career details.</CardDescription>
 						</div>
-						<Button 
-							size="sm" 
-							variant={isEditMode ? "default" : "outline"} 
+						<Button
+							size="sm"
+							variant={isEditMode ? "default" : "outline"}
 							onClick={() => { setIsEditMode((v) => !v); if (isEditMode) setEditingKey(null); }}
 							className="w-full sm:w-auto"
 						>
@@ -362,7 +360,7 @@ export default function ProfilePage() {
 									e.preventDefault();
 									const fd = new FormData(e.currentTarget);
 									await upsertSection({
-										id: sections.find(s=>s.key==="personal")?.id || "",
+										id: sections.find(s => s.key === "personal")?.id || "",
 										key: "personal",
 										title: "Personal Details & Goals",
 										type: "personal",
@@ -442,7 +440,7 @@ export default function ProfilePage() {
 									e.preventDefault();
 									const fd = new FormData(e.currentTarget);
 									await upsertSection({
-										id: sections.find(s=>s.key==="skills")?.id || "",
+										id: sections.find(s => s.key === "skills")?.id || "",
 										key: "skills",
 										title: "Skills & Learning",
 										type: "skills",
@@ -512,8 +510,8 @@ export default function ProfilePage() {
 							<form
 								onSubmit={async (e) => {
 									e.preventDefault();
-									
-									
+
+
 									await onSave(e);
 									setEditingKey(null);
 								}}
@@ -664,9 +662,9 @@ export default function ProfilePage() {
 							<form
 								onSubmit={async (e) => {
 									e.preventDefault();
-									
-									
-									
+
+
+
 									const fd = new FormData(e.currentTarget);
 									const newProject = {
 										name: String(fd.get("project_name") || ""),
@@ -722,7 +720,7 @@ export default function ProfilePage() {
 										</select>
 									</div>
 								</div>
-								
+
 								<div className="space-y-2">
 									<Label htmlFor="project_description">Description</Label>
 									<Textarea
@@ -789,22 +787,20 @@ export default function ProfilePage() {
 											<Button size="sm" variant="outline" onClick={() => setEditingKey(editingKey === s.key ? null : s.key)}>
 												<Pencil className="h-4 w-4 mr-1" /> {editingKey === s.key ? "Close" : "Edit"}
 											</Button>
-											<Button 
-												size="sm" 
-												variant="destructive" 
+											<Button
+												size="sm"
+												variant="destructive"
 												onClick={async () => {
 													if (confirm(`Are you sure you want to delete "${s.title}"?`)) {
 														setLoading(true);
-														const { error } = await supabase
-															.from("profile_sections")
-															.delete()
-															.eq("id", s.id);
-														setLoading(false);
-														if (error) {
-															toast.error("Error", error.message);
-														} else {
+														try {
+															await deleteSectionMutation({ key: s.key } as any);
 															setSections(prev => prev.filter(sec => sec.id !== s.id));
 															toast.success("Section deleted", `${s.title} has been deleted successfully`);
+														} catch (err: any) {
+															toast.error("Error", err?.message ?? "Failed to delete section");
+														} finally {
+															setLoading(false);
 														}
 													}
 												}}
@@ -821,8 +817,8 @@ export default function ProfilePage() {
 									<form
 										onSubmit={async (e) => {
 											e.preventDefault();
-											
-											
+
+
 											const fd = new FormData(e.currentTarget);
 											let parsed: unknown;
 											try {
@@ -836,11 +832,11 @@ export default function ProfilePage() {
 										className="border-t pt-4 space-y-4"
 									>
 										<Label htmlFor="content">Section Content</Label>
-										<Textarea 
-											id="content" 
-											name="content" 
-											defaultValue={typeof s.content === "string" ? s.content : JSON.stringify(s.content, null, 2)} 
-											placeholder="Enter your content here..." 
+										<Textarea
+											id="content"
+											name="content"
+											defaultValue={typeof s.content === "string" ? s.content : JSON.stringify(s.content, null, 2)}
+											placeholder="Enter your content here..."
 										/>
 										<div className="flex justify-end gap-2">
 											<Button type="button" variant="ghost" onClick={() => setEditingKey(null)}>Cancel</Button>
@@ -865,8 +861,8 @@ export default function ProfilePage() {
 							<form
 								onSubmit={async (e) => {
 									e.preventDefault();
-									
-									
+
+
 									const fd = new FormData(e.currentTarget);
 									const key = String(fd.get("new_key") || "").trim() || `custom_${Date.now()}`;
 									const title = String(fd.get("new_title") || "Untitled");
@@ -886,27 +882,27 @@ export default function ProfilePage() {
 								<div className="grid md:grid-cols-2 gap-4">
 									<div className="space-y-2">
 										<Label htmlFor="new_key">Section Key</Label>
-										<Input 
-											id="new_key" 
-											name="new_key" 
-											placeholder="e.g. achievements, projects, education" 
+										<Input
+											id="new_key"
+											name="new_key"
+											placeholder="e.g. achievements, projects, education"
 										/>
 									</div>
 									<div className="space-y-2">
 										<Label htmlFor="new_title">Section Title</Label>
-										<Input 
-											id="new_title" 
-											name="new_title" 
-											placeholder="e.g. Achievements, Projects, Education" 
+										<Input
+											id="new_title"
+											name="new_title"
+											placeholder="e.g. Achievements, Projects, Education"
 										/>
 									</div>
 								</div>
 								<div className="space-y-2">
 									<Label htmlFor="new_content">Content</Label>
-									<Textarea 
-										id="new_content" 
-										name="new_content" 
-										placeholder='{"items":["First achievement", "Second achievement"]}' 
+									<Textarea
+										id="new_content"
+										name="new_content"
+										placeholder='{"items":["First achievement", "Second achievement"]}'
 									/>
 								</div>
 								<div className="flex justify-end">
@@ -932,38 +928,38 @@ export default function ProfilePage() {
 					<CardContent>
 						<div className="max-w-2xl mx-auto">
 							<Label htmlFor="skills" className="text-base font-medium mb-3 block">Core Skills</Label>
-						{initialLoading ? (
+							{initialLoading ? (
 								<div className="space-y-3">
 									<Skeleton className="h-10 w-full" />
-								<div className="flex gap-2 flex-wrap">
+									<div className="flex gap-2 flex-wrap">
 										<Skeleton className="h-6 w-16" />
 										<Skeleton className="h-6 w-12" />
 										<Skeleton className="h-6 w-20" />
+									</div>
 								</div>
-							</div>
-						) : (
-							<>
+							) : (
+								<>
 									<ChipInput
 										name="skills_field"
 										defaultValue={(profile?.skills ?? []).join(", ")}
 										placeholder="Enter your skills and press Enter"
 										onArrayChange={(arr) => setProfile((p) => (p ? { ...p, skills: arr } : p))}
 										defaultModeChips={true}
-								/>
-								{(profile?.skills && profile.skills.length > 0) && (
+									/>
+									{(profile?.skills && profile.skills.length > 0) && (
 										<div className="flex flex-wrap gap-2 pt-3 justify-center">
-										{profile.skills.filter(Boolean).map((skill, idx) => (
-											<Badge key={`${skill}-${idx}`} variant="secondary">
-												{skill}
-											</Badge>
-										))}
-									</div>
-								)}
-							</>
-						)}
-					</div>
-				</CardContent>
-			</Card>
+											{profile.skills.filter(Boolean).map((skill, idx) => (
+												<Badge key={`${skill}-${idx}`} variant="secondary">
+													{skill}
+												</Badge>
+											))}
+										</div>
+									)}
+								</>
+							)}
+						</div>
+					</CardContent>
+				</Card>
 			)}
 		</div>
 	);

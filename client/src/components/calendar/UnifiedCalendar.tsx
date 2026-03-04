@@ -1,10 +1,11 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { format, startOfWeek, endOfWeek, startOfMonth, endOfMonth, eachDayOfInterval, isSameMonth, isSameDay, addMonths, subMonths, addWeeks, subWeeks } from 'date-fns';
-import { ChevronLeft, ChevronRight, Calendar as CalendarIcon, Clock, CheckSquare, Briefcase } from 'lucide-react';
+import { ChevronLeft, ChevronRight, CheckSquare } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { supabase } from '@/lib/supabase';
+import { useQuery } from 'convex/react';
+import { anyApi } from 'convex/server';
 import { cn } from '@/lib/utils';
 
 type CalendarView = 'month' | 'week';
@@ -18,33 +19,25 @@ type CalendarEvent = {
     metadata?: any;
 };
 
+
 export default function UnifiedCalendar() {
     const [currentDate, setCurrentDate] = useState(new Date());
     const [view, setView] = useState<CalendarView>('month');
-    const [events, setEvents] = useState<CalendarEvent[]>([]);
 
-    useEffect(() => {
-        fetchEvents();
-    }, [currentDate, view]);
+    // Use Convex to get all project tasks reactively
+    const allTasks = useQuery(anyApi.projectTasks.getAll as any, {}) as any[] | undefined;
 
-    const fetchEvents = async () => {
-        // Fetch tasks
-        const { data: tasks } = await supabase
-            .from('project_tasks')
-            .select('id, title, due_date, project:projects(name)')
-            .not('due_date', 'is', null);
-
-        const taskEvents: CalendarEvent[] = (tasks || []).map((t: any) => ({
-            id: t.id,
+    const events: CalendarEvent[] = (allTasks ?? [])
+        .filter((t: any) => t.due_date)
+        .map((t: any) => ({
+            id: t._id,
             title: t.title,
             date: new Date(t.due_date),
-            type: 'task',
+            type: 'task' as const,
             color: 'bg-blue-100 text-blue-700 border-blue-200 dark:bg-blue-900/30 dark:text-blue-300 dark:border-blue-800',
-            metadata: t
+            metadata: t,
         }));
 
-        setEvents([...taskEvents]);
-    };
 
     const nextPeriod = () => {
         if (view === 'month') setCurrentDate(addMonths(currentDate, 1));

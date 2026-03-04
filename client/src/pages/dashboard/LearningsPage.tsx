@@ -1,6 +1,7 @@
 
-import { useEffect, useState, useCallback } from "react";
-import { getSupabaseClient } from "@/lib/supabase";
+import { useState } from "react";
+import { useQuery, useMutation } from "convex/react";
+import { anyApi } from "convex/server";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -9,13 +10,13 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { toast } from "sonner";
-import { 
-	Plus, 
-	Search, 
-	BookOpen, 
-	ExternalLink, 
-	Clock, 
-	Star, 
+import {
+	Plus,
+	Search,
+	BookOpen,
+	ExternalLink,
+	Clock,
+	Star,
 	Tag,
 	Eye
 } from "lucide-react";
@@ -36,12 +37,14 @@ interface LearningResource {
 }
 
 export default function LearningsPage() {
-	const supabase = getSupabaseClient();
-	const [resources, setResources] = useState<LearningResource[]>([]);
-	const [loading, setLoading] = useState(false);
+	const resources = useQuery(anyApi.learnings.getMyLearnings as any) as LearningResource[] | undefined;
+	const createLearningMutation = useMutation(anyApi.learnings.createLearning as any);
+	const toggleCompleteMutation = useMutation(anyApi.learnings.toggleComplete as any);
+	const loading = resources === undefined;
 	const [searchTerm, setSearchTerm] = useState("");
 	const [selectedCategory, setSelectedCategory] = useState("all");
 	const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false);
+	const [saving, setSaving] = useState(false);
 	const [newResource, setNewResource] = useState({
 		title: "",
 		description: "",
@@ -64,78 +67,24 @@ export default function LearningsPage() {
 		{ value: "other", label: "Other" }
 	];
 
-	const loadResources = useCallback(async () => {
-		setLoading(true);
-		const { data: { user } } = await supabase.auth.getUser();
-		if (!user) {
-			setLoading(false);
-			return;
-		}
-
-		try {
-			const { data, error } = await supabase
-				.from("learning_resources")
-				.select("*")
-				.eq("user_id", user.id)
-				.order("created_at", { ascending: false });
-
-			if (error) {
-				console.error("Error loading resources:", error);
-				toast.error("Failed to load learning resources");
-				setLoading(false);
-				return;
-			}
-
-			setResources(data || []);
-		} catch (error) {
-			console.error("Unexpected error:", error);
-			toast.error("An unexpected error occurred");
-		} finally {
-			setLoading(false);
-		}
-	}, [supabase]);
-
-	useEffect(() => {
-		loadResources();
-	}, [loadResources]);
-
 	async function createResource() {
 		if (!newResource.title.trim() || !newResource.url.trim()) {
 			toast.error("Title and URL are required");
 			return;
 		}
 
-		setLoading(true);
-		const { data: { user } } = await supabase.auth.getUser();
-		if (!user) {
-			toast.error("You must be logged in");
-			setLoading(false);
-			return;
-		}
-
+		setSaving(true);
 		try {
-			const { error } = await supabase
-				.from("learning_resources")
-				.insert({
-					user_id: user.id,
-					title: newResource.title,
-					description: newResource.description,
-					url: newResource.url,
-					category: newResource.category,
-					difficulty: newResource.difficulty,
-					estimated_time: newResource.estimated_time,
-					tags: newResource.tags,
-					rating: newResource.rating,
-					completed: false
-				});
-
-			if (error) {
-				console.error("Error creating resource:", error);
-				toast.error("Failed to create learning resource");
-				setLoading(false);
-				return;
-			}
-
+			await createLearningMutation({
+				title: newResource.title,
+				description: newResource.description,
+				url: newResource.url,
+				category: newResource.category,
+				difficulty: newResource.difficulty,
+				estimated_time: newResource.estimated_time,
+				tags: newResource.tags,
+				rating: newResource.rating,
+			} as any);
 			toast.success("Learning resource created successfully");
 			setNewResource({
 				title: "",
@@ -148,39 +97,29 @@ export default function LearningsPage() {
 				rating: 0
 			});
 			setIsCreateDialogOpen(false);
-			loadResources();
 		} catch (error) {
 			console.error("Unexpected error:", error);
 			toast.error("An unexpected error occurred");
-			setLoading(false);
+		} finally {
+			setSaving(false);
 		}
 	}
 
 	async function toggleComplete(resourceId: string, completed: boolean) {
 		try {
-			const { error } = await supabase
-				.from("learning_resources")
-				.update({ completed: !completed })
-				.eq("id", resourceId);
-
-			if (error) {
-				toast.error("Failed to update resource");
-				return;
-			}
-
-			loadResources();
+			await toggleCompleteMutation({ id: resourceId as any, completed: !completed });
 		} catch {
 			toast.error("An unexpected error occurred");
 		}
 	}
 
-	const filteredResources = resources.filter(resource => {
+	const filteredResources = (resources ?? []).filter(resource => {
 		const matchesSearch = resource.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
 			resource.description.toLowerCase().includes(searchTerm.toLowerCase()) ||
 			resource.tags.some(tag => tag.toLowerCase().includes(searchTerm.toLowerCase()));
-		
+
 		const matchesCategory = selectedCategory === "all" || resource.category === selectedCategory;
-		
+
 		return matchesSearch && matchesCategory;
 	});
 
@@ -353,7 +292,7 @@ export default function LearningsPage() {
 							{searchTerm || selectedCategory !== "all" ? "No resources found" : "No learning resources yet"}
 						</h3>
 						<p className="text-muted-foreground mb-4">
-							{searchTerm || selectedCategory !== "all" 
+							{searchTerm || selectedCategory !== "all"
 								? "Try adjusting your search or filter criteria"
 								: "Add your first learning resource to get started"
 							}
@@ -399,7 +338,7 @@ export default function LearningsPage() {
 										{resource.description}
 									</p>
 								)}
-								
+
 								<div className="flex items-center justify-between text-sm text-muted-foreground">
 									<div className="flex items-center gap-1">
 										<Clock className="h-4 w-4" />
@@ -430,9 +369,9 @@ export default function LearningsPage() {
 								)}
 
 								<div className="flex gap-2">
-									<Button 
-										variant="outline" 
-										size="sm" 
+									<Button
+										variant="outline"
+										size="sm"
 										className="flex-1"
 										onClick={() => window.open(resource.url, '_blank')}
 									>

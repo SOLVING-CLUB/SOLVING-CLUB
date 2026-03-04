@@ -9,20 +9,16 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { useNotifications } from '@/hooks/useNotifications';
 import { Link } from 'wouter';
-import { markNotificationAsRead, markAllNotificationsAsRead } from '@/lib/api/notifications';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { formatDistanceToNow } from 'date-fns';
-import { getSupabaseClient } from '@/lib/supabase';
 
 export function NotificationBell() {
-  const { notifications, unreadCount, refreshNotifications } = useNotifications();
+  const { notifications, unreadCount, markAsRead, markAllAsRead } = useNotifications();
   const [isOpen, setIsOpen] = useState(false);
-  const supabase = getSupabaseClient();
 
   const handleMarkAsRead = async (notificationId: string) => {
     try {
-      await markNotificationAsRead(notificationId);
-      await refreshNotifications();
+      await markAsRead(notificationId);
     } catch (error) {
       console.error('Error marking notification as read', error);
     }
@@ -30,14 +26,12 @@ export function NotificationBell() {
 
   const handleMarkAllAsRead = async () => {
     try {
-      await markAllNotificationsAsRead();
-      await refreshNotifications();
+      await markAllAsRead();
     } catch (error) {
       console.error('Error marking all notifications as read', error);
     }
   };
 
-  const unreadNotifications = notifications.filter((n) => !n.is_read);
   const recentNotifications = notifications.slice(0, 5);
 
   return (
@@ -80,26 +74,17 @@ export function NotificationBell() {
               {recentNotifications.map((notification) => (
                 <div
                   key={notification.id}
-                  className={`p-4 hover:bg-muted/50 transition-colors cursor-pointer ${
-                    !notification.is_read ? 'bg-muted/30' : ''
-                  }`}
+                  className={`p-4 hover:bg-muted/50 transition-colors cursor-pointer ${!notification.is_read ? 'bg-muted/30' : ''
+                    }`}
                   onClick={() => {
                     if (!notification.is_read) {
                       handleMarkAsRead(notification.id);
                     }
                     setIsOpen(false);
+                    // Navigate to related item if applicable
                     if (notification.related_type === 'meeting' && notification.related_id) {
-                      // Get project_id from the meeting
-                      supabase
-                        .from('project_meetings')
-                        .select('project_id')
-                        .eq('id', notification.related_id)
-                        .single()
-                        .then(({ data: meeting }) => {
-                          if (meeting) {
-                            window.location.href = `/dashboard/projects/${meeting.project_id}#meetings`;
-                          }
-                        });
+                      // Navigate to projects page where meeting info can be found
+                      window.location.href = `/dashboard/projects`;
                     }
                   }}
                 >
@@ -139,4 +124,3 @@ export function NotificationBell() {
     </Popover>
   );
 }
-

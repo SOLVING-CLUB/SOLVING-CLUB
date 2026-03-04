@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { cn } from "@/lib/utils";
-import { getSupabaseClient } from "@/lib/supabase";
+import { useQuery } from "convex/react";
+import { anyApi } from "convex/server";
 import {
 	LayoutDashboard,
 	CheckSquare,
@@ -31,22 +32,14 @@ interface ProjectSidebarProps {
 
 export default function ProjectSidebar({ projectId, projectName: projectNameProp }: ProjectSidebarProps) {
 	const [pathname] = useLocation();
-	const [projectNameState, setProjectNameState] = useState<string | null>(null);
+	const projectData = useQuery(
+		!projectNameProp ? anyApi.projects.getProjectById as any : ("skip" as any),
+		!projectNameProp ? { id: projectId } : "skip"
+	);
 	const [hash, setHash] = useState(() =>
 		typeof window !== "undefined" ? window.location.hash.slice(1) : ""
 	);
-	const projectName = projectNameProp ?? projectNameState;
-
-	useEffect(() => {
-		if (projectNameProp || !projectId) return;
-		const supabase = getSupabaseClient();
-		supabase
-			.from("projects")
-			.select("name")
-			.eq("id", projectId)
-			.single()
-			.then(({ data }) => data?.name && setProjectNameState(data.name));
-	}, [projectId, projectNameProp]);
+	const projectName = projectNameProp ?? (projectData as any)?.name ?? null;
 
 	useEffect(() => {
 		const onHashChange = () => setHash(window.location.hash.slice(1));

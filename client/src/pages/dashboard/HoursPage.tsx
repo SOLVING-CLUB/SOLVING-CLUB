@@ -1,6 +1,7 @@
 
 import { useEffect, useState, useCallback } from "react";
-import { getSupabaseClient } from "@/lib/supabase";
+import { useQuery, useMutation } from "convex/react";
+import { anyApi } from "convex/server";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,10 +10,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { toast } from "@/lib/toast";
 import { HoursSkeleton } from "@/components/ui/loading-states";
-import { 
-	Plus, 
-	Calendar, 
-	Users, 
+import {
+	Plus,
+	Calendar,
+	Users,
 	ChevronLeft,
 	ChevronRight,
 	Trash2,
@@ -42,7 +43,11 @@ interface TeamMember {
 }
 
 export default function HoursPage() {
-	const supabase = getSupabaseClient();
+	const convexAvailability = useQuery(anyApi.hours.getMyAvailability as any) as CalendarAvailability[] | undefined;
+	const allProfiles = useQuery(anyApi.profiles.getAllProfiles as any) as TeamMember[] | undefined;
+	const createAvailabilityMutation = useMutation(anyApi.hours.createAvailability as any);
+	const updateAvailabilityMutation = useMutation(anyApi.hours.updateAvailability as any);
+	const deleteAvailabilityMutation = useMutation(anyApi.hours.deleteAvailability as any);
 	const [availabilityData, setAvailabilityData] = useState<CalendarAvailability[]>([]);
 	const [teamMembers, setTeamMembers] = useState<TeamMember[]>([]);
 	const [loading, setLoading] = useState(false);
@@ -78,108 +83,28 @@ export default function HoursPage() {
 
 	// Helper function to format date
 	function formatDate(dateString: string): string {
-		return new Date(dateString).toLocaleDateString('en-US', { 
-			weekday: 'long', 
-			month: 'short', 
-			day: 'numeric' 
+		return new Date(dateString).toLocaleDateString('en-US', {
+			weekday: 'long',
+			month: 'short',
+			day: 'numeric'
 		});
 	}
 
-	const loadData = useCallback(async () => {
-		setLoading(true);
-		const { data: { user } } = await supabase.auth.getUser();
-		if (!user) {
-			setLoading(false);
-			return;
+	useEffect(() => {
+		if (convexAvailability !== undefined) {
+			setAvailabilityData(convexAvailability as CalendarAvailability[]);
 		}
-		setCurrentUserId(user.id);
-
-		try {
-			// Load calendar availability for the visible month
-			const first = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth(), 1).toISOString().split('T')[0];
-			const last = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + 1, 0).toISOString().split('T')[0];
-			
-			const { data: availabilityData, error: availabilityError } = await supabase
-				.from("calendar_availability")
-				.select("*")
-				.gte("date", first)
-				.lte("date", last)
-				.order("date", { ascending: true })
-				.order("start_time", { ascending: true });
-
-			if (availabilityError) {
-				console.error("Error loading calendar availability:", availabilityError);
-				if (availabilityError.code !== 'PGRST200') {
-					toast.error("Error", "Failed to load calendar availability");
-				}
-			} else {
-				setAvailabilityData(availabilityData || []);
-			}
-
-			// Load ALL team members from profiles table
-			console.log("Loading all team members from profiles table...");
-			const { data: allProfilesData, error: profilesError } = await supabase
-				.from("profiles")
-				.select("id, full_name, avatar_url")
-				.order("full_name", { ascending: true });
-
-			if (profilesError) {
-				console.error("Error loading all profiles:", profilesError);
-			} else {
-				console.log("Found", allProfilesData?.length || 0, "profiles in database");
-				console.log("Profile details:", allProfilesData);
-				
-				// Get users from availability data who might not have profiles
-				const userIdsFromAvailability = availabilityData ? 
-					[...new Set(availabilityData.map(a => a.user_id))] : [];
-				
-				// Add current user if not already included
-				if (!userIdsFromAvailability.includes(user.id)) {
-					userIdsFromAvailability.push(user.id);
-				}
-				
-				console.log("User IDs from availability data:", userIdsFromAvailability);
-				
-				// Create fallback entries for users without profiles
-				const membersWithProfiles = allProfilesData || [];
-				const membersWithProfileIds = new Set(membersWithProfiles.map(m => m.id));
-				
-				// Create fallback entries for users without profiles
-				const fallbackMembers = userIdsFromAvailability
-					.filter(id => !membersWithProfileIds.has(id))
-					.map(id => ({
-						id,
-						full_name: `User ${id.slice(0, 8)}`, // Use first 8 chars of UUID
-						avatar_url: null
-					}));
-				
-				// Note: Profile creation is now handled by database trigger
-				// This ensures all new users automatically get profiles
-				
-				const allMembers = [...membersWithProfiles, ...fallbackMembers];
-				console.log("Total members (with fallbacks):", allMembers.length);
-				console.log("Members with profiles:", membersWithProfiles.length);
-				console.log("Members without profiles (fallbacks):", fallbackMembers.length);
-				
-				setTeamMembers(allMembers);
-			}
-		} catch (error) {
-			console.error("Unexpected error:", error);
-			toast.error("Error", "An unexpected error occurred");
-		} finally {
-			setLoading(false);
-		}
-	}, [calendarMonth, supabase]);
+	}, [convexAvailability]);
 
 	useEffect(() => {
-		loadData();
-	}, [loadData]);
-
-	// Also refresh when month changes so calendars always show data for that month
-	useEffect(() => {
-		loadData();
+		if (allProfiles !== undefined) {
+			setTeamMembers(allProfiles as TeamMember[]);
+			if (!currentUserId && allProfiles.length > 0) {
+				setCurrentUserId((allProfiles[0] as any)._id || allProfiles[0].id || "");
+			}
+		}
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [calendarMonth]);
+	}, [allProfiles]);
 
 	// Ensure dialog opens with a sensible default date
 	useEffect(() => {
@@ -217,59 +142,34 @@ export default function HoursPage() {
 
 	async function saveAvailability() {
 		setLoading(true);
-		const { data: { user } } = await supabase.auth.getUser();
-		if (!user) {
-			toast.error("Authentication Error", "You must be logged in");
-			setLoading(false);
-			return;
-		}
-
 		try {
 			if (!newAvailabilityDate) {
 				toast.error("Validation Error", "Please select a date");
-				setLoading(false);
 				return;
 			}
-
 			if (newAvailabilityEnd <= newAvailabilityStart) {
 				toast.error("Validation Error", "End time must be after start time");
-					setLoading(false);
-					return;
-				}
-
-			const dateIso = toYmdLocal(newAvailabilityDate);
-
-				const { error } = await supabase
-				.from("calendar_availability")
-					.insert({
-						user_id: user.id,
-					date: dateIso,
-					start_time: newAvailabilityStart + ":00",
-					end_time: newAvailabilityEnd + ":00",
-					title: newAvailabilityTitle || null,
-					notes: newAvailabilityNotes || null,
-					availability_type: newAvailabilityType
-					});
-
-				if (error) {
-				console.error("Error creating calendar availability:", error);
-				toast.error("Error", "Failed to save availability");
-					setLoading(false);
-					return;
+				return;
 			}
-
+			const dateIso = toYmdLocal(newAvailabilityDate);
+			await createAvailabilityMutation({
+				date: dateIso,
+				start_time: newAvailabilityStart + ":00",
+				end_time: newAvailabilityEnd + ":00",
+				title: newAvailabilityTitle || undefined,
+				notes: newAvailabilityNotes || undefined,
+				availability_type: newAvailabilityType,
+			} as any);
 			toast.success("Availability Saved", "Your availability has been saved successfully");
 			setIsAddAvailabilityOpen(false);
-			// Reset form
 			setNewAvailabilityDate(undefined);
 			setNewAvailabilityStart("09:00");
 			setNewAvailabilityEnd("17:00");
 			setNewAvailabilityTitle("");
 			setNewAvailabilityType("available");
 			setNewAvailabilityNotes("");
-			loadData();
 		} catch (error) {
-			console.error("Unexpected error:", error);
+			console.error("Error saving availability:", error);
 			toast.error("Error", "An unexpected error occurred");
 		} finally {
 			setLoading(false);
@@ -279,22 +179,10 @@ export default function HoursPage() {
 	async function deleteAvailability(availabilityId: string) {
 		setLoading(true);
 		try {
-			const { error } = await supabase
-				.from("calendar_availability")
-				.delete()
-				.eq("id", availabilityId);
-
-			if (error) {
-				console.error("Error deleting availability:", error);
-				toast.error("Error", "Failed to delete availability");
-				setLoading(false);
-				return;
-			}
-
+			await deleteAvailabilityMutation({ id: availabilityId as any });
 			toast.success("Availability Deleted", "Your availability has been deleted successfully");
-			loadData();
 		} catch (error) {
-			console.error("Unexpected error:", error);
+			console.error("Error deleting availability:", error);
 			toast.error("Error", "An unexpected error occurred");
 		} finally {
 			setLoading(false);
@@ -313,55 +201,31 @@ export default function HoursPage() {
 	}
 
 	async function updateAvailability() {
-		if (!editingAvailabilityId) {
-			return;
-		}
+		if (!editingAvailabilityId) return;
 		setLoading(true);
 		try {
 			if (!editDate) {
 				toast.error("Validation Error", "Please select a date");
-				setLoading(false);
 				return;
 			}
 			if (editEnd <= editStart) {
 				toast.error("Validation Error", "End time must be after start time");
-				setLoading(false);
 				return;
 			}
-			const { data: { user } } = await supabase.auth.getUser();
-			if (!user) {
-				toast.error("Authentication Error", "You must be logged in");
-				setLoading(false);
-				return;
-			}
-
-			const { error } = await supabase
-				.from("calendar_availability")
-				.update({
-					date: toYmdLocal(editDate),
-					start_time: editStart + ":00",
-					end_time: editEnd + ":00",
-					title: editTitle || null,
-					notes: editNotes || null,
-					availability_type: editType,
-					updated_at: new Date().toISOString(),
-				})
-				.eq("id", editingAvailabilityId)
-				.eq("user_id", user.id);
-
-			if (error) {
-				console.error("Error updating availability:", error);
-				toast.error("Error", "Failed to update availability");
-				setLoading(false);
-				return;
-			}
-
+			await updateAvailabilityMutation({
+				id: editingAvailabilityId as any,
+				date: toYmdLocal(editDate),
+				start_time: editStart + ":00",
+				end_time: editEnd + ":00",
+				title: editTitle || undefined,
+				notes: editNotes || undefined,
+				availability_type: editType,
+			} as any);
 			toast.success("Availability Updated", "Your availability has been updated successfully");
 			setIsEditOpen(false);
 			setEditingAvailabilityId(null);
-			loadData();
 		} catch (error) {
-			console.error("Unexpected error:", error);
+			console.error("Error updating availability:", error);
 			toast.error("Error", "An unexpected error occurred");
 		} finally {
 			setLoading(false);
@@ -474,12 +338,12 @@ export default function HoursPage() {
 
 		const calendarBlock = (
 			<div className="rounded-lg p-1 sm:p-2 md:p-3 overflow-x-hidden">
-						<UiCalendar
-							mode="single"
-							numberOfMonths={1}
-							selected={selectedDate}
-							onSelect={(date) => { if (date) setSelectedDateByMember((prev) => ({ ...prev, [member.id]: date })); }}
-							month={calendarMonth}
+				<UiCalendar
+					mode="single"
+					numberOfMonths={1}
+					selected={selectedDate}
+					onSelect={(date) => { if (date) setSelectedDateByMember((prev) => ({ ...prev, [member.id]: date })); }}
+					month={calendarMonth}
 					onMonthChange={(d) => {
 						setCalendarMonth(d);
 						// keep the same day-of-month when month changes
@@ -487,7 +351,7 @@ export default function HoursPage() {
 						const candidate = new Date(d.getFullYear(), d.getMonth(), Math.min(currentDay, 28));
 						setSelectedDateByMember((prev) => ({ ...prev, [member.id]: candidate }));
 					}}
-							showOutsideDays={false}
+					showOutsideDays={false}
 					className="w-full p-2 sm:p-3 [--cell-size:clamp(28px,calc((100vw-2.5rem-48px)/7),40px)] sm:[--cell-size:28px] md:[--cell-size:36px]"
 					modifiers={{
 						availableMarked: availableMarkedDates,
@@ -495,14 +359,14 @@ export default function HoursPage() {
 						tentativeMarked: tentativeMarkedDates,
 						mixedMarked: mixedMarkedDates,
 					}}
-							modifiersClassNames={{
+					modifiersClassNames={{
 						availableMarked: "ring-1 ring-offset-0 ring-emerald-500 rounded-sm",
 						busyMarked: "ring-1 ring-offset-0 ring-red-500 rounded-sm",
 						tentativeMarked: "ring-1 ring-offset-0 ring-yellow-500 rounded-sm",
 						mixedMarked: "ring-1 ring-offset-0 ring-blue-500 rounded-sm",
-							}}
-						/>
-					</div>
+					}}
+				/>
+			</div>
 		);
 
 		const detailsBlock = (
@@ -514,7 +378,7 @@ export default function HoursPage() {
 						day: 'numeric'
 					})}
 				</div>
-				
+
 				{memberAvailability.length > 0 && (
 					<div className="flex items-center justify-between text-xs text-muted-foreground bg-muted/50 rounded-md px-3 py-2">
 						<span>{memberAvailability.length} {memberAvailability.length === 1 ? 'block' : 'blocks'}</span>
@@ -528,7 +392,7 @@ export default function HoursPage() {
 										const em = parseInt(a.end_time.slice(3, 5));
 										return sum + (eh + em / 60 - (sh + sm / 60));
 									}, 0)
-									).toFixed(1)
+								).toFixed(1)
 							}
 							h
 						</span>
@@ -560,17 +424,17 @@ export default function HoursPage() {
 							const startTime = availability.start_time.slice(0, 5);
 							const endTime = availability.end_time.slice(0, 5);
 							const duration = ((parseInt(availability.end_time.slice(0, 2)) + parseInt(availability.end_time.slice(3, 5)) / 60) -
-									(parseInt(availability.start_time.slice(0, 2)) + parseInt(availability.start_time.slice(3, 5)) / 60)).toFixed(1);
+								(parseInt(availability.start_time.slice(0, 2)) + parseInt(availability.start_time.slice(3, 5)) / 60)).toFixed(1);
 
-											return (
+							return (
 								<div key={availability.id} className="rounded-lg bg-background border p-4 space-y-3 transition-colors hover:bg-accent/40">
 									<div className="flex items-start justify-between gap-3">
 										<div className="min-w-0 flex-1 space-y-2">
 											<div className="flex items-center gap-2">
-												<Badge className={`${getTypeBadgeClass(availability.availability_type)} shadow-sm` }>
+												<Badge className={`${getTypeBadgeClass(availability.availability_type)} shadow-sm`}>
 													{availability.availability_type.charAt(0).toUpperCase() + availability.availability_type.slice(1)}
 												</Badge>
-												</div>
+											</div>
 											<div className={`font-medium ${getAvailabilityStyle(availability.availability_type).title}`}>
 												{availability.title || 'Untitled'}
 											</div>
@@ -582,7 +446,7 @@ export default function HoursPage() {
 											{availability.notes && (
 												<div className="text-sm text-muted-foreground">
 													{availability.notes}
-									</div>
+												</div>
 											)}
 										</div>
 										{member.id === currentUserId && (
@@ -609,11 +473,11 @@ export default function HoursPage() {
 								</div>
 							);
 						})
-								)}
-							</div>
+					)}
+				</div>
 
-						{member.id === currentUserId && (
-							<div className="pt-2">
+				{member.id === currentUserId && (
+					<div className="pt-2">
 						<Button
 							size="default"
 							variant="outline"
@@ -650,7 +514,7 @@ export default function HoursPage() {
 				<div className="p-4 md:hidden space-y-6">
 					{calendarBlock}
 					<div className="h-px bg-border" />
-										<div className="space-y-4">
+					<div className="space-y-4">
 						{detailsBlock}
 					</div>
 				</div>
@@ -711,11 +575,11 @@ export default function HoursPage() {
 								/>
 							</div>
 							<div className="space-y-4">
-												<div>
+								<div>
 									<div className="text-sm text-muted-foreground">Selected date</div>
 									<div className="font-medium">
 										{allViewDate.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}
-												</div>
+									</div>
 								</div>
 								{membersWithData.length === 0 ? (
 									<div className="text-sm text-muted-foreground">No availability logged</div>
@@ -751,7 +615,7 @@ export default function HoursPage() {
 											);
 										})}
 									</div>
-								) /* end list */ }
+								) /* end list */}
 							</div>
 						</div>
 					</CardContent>
@@ -785,7 +649,7 @@ export default function HoursPage() {
 				{showAllByMember ? (
 					<CardContent className="px-4 sm:px-6 pb-4 sm:pb-6 space-y-4">
 						<div className="grid sm:grid-cols-[260px_1fr] gap-3 sm:gap-4 items-start">
-												<div>
+							<div>
 								<div className="text-sm text-muted-foreground mb-1">Member</div>
 								<Select value={memberFilterId} onValueChange={setMemberFilterId}>
 									<SelectTrigger>
@@ -797,11 +661,11 @@ export default function HoursPage() {
 										))}
 									</SelectContent>
 								</Select>
-												</div>
+							</div>
 							<div className="text-sm text-muted-foreground">
 								{selectedMember ? `Showing availability for ${selectedMember.full_name}` : "Select a member"}
-											</div>
-										</div>
+							</div>
+						</div>
 
 						{!selectedMember ? (
 							<div className="text-sm text-muted-foreground">No member selected.</div>
@@ -813,7 +677,7 @@ export default function HoursPage() {
 									<div key={d} className="rounded-lg border p-3">
 										<div className="text-sm font-medium mb-2">
 											{new Date(d).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}
-							</div>
+										</div>
 										<div className="space-y-2">
 											{byDate[d].map((a) => {
 												const startTime = a.start_time.slice(0, 5);
@@ -823,14 +687,14 @@ export default function HoursPage() {
 														<div className="text-sm">
 															<span className="font-medium">{formatTime12(startTime)} – {formatTime12(endTime)}</span>
 															{a.title ? <span className="text-muted-foreground"> — {a.title}</span> : null}
-					</div>
+														</div>
 														<Badge className={getTypeBadgeClass(a.availability_type)}>
 															{a.availability_type.charAt(0).toUpperCase() + a.availability_type.slice(1)}
 														</Badge>
-				</div>
+													</div>
 												);
 											})}
-			</div>
+										</div>
 									</div>
 								))}
 							</div>
@@ -843,7 +707,7 @@ export default function HoursPage() {
 
 	// Compute selected member for the simplified view
 	const selectedMember = teamMembers.find((m) => m.id === memberFilterId);
-	
+
 	// All members are now loaded from the database, so we can use teamMembers directly
 	const allMembers = teamMembers;
 
@@ -919,10 +783,10 @@ export default function HoursPage() {
 			<Card className="rounded-lg sm:rounded-xl overflow-hidden">
 				<CardHeader className="pb-3 px-4 sm:px-6">
 					<div className="flex items-center justify-between">
-					<CardTitle className="text-lg flex items-center gap-2">
-						<Users className="h-5 w-5" />
+						<CardTitle className="text-lg flex items-center gap-2">
+							<Users className="h-5 w-5" />
 							Team Availability
-					</CardTitle>
+						</CardTitle>
 						<div className="flex items-center gap-2">
 							<Button size="sm" variant="outline" onClick={() => setCalendarMonth(new Date())}>Today</Button>
 						</div>
@@ -994,7 +858,7 @@ export default function HoursPage() {
 										</div>
 									</div>
 								</div>
-								
+
 								{/* Mobile: stacked calendar then details */}
 								<div className="p-4 md:hidden space-y-6">
 									<div className="rounded-lg p-1 sm:p-2 md:p-3 overflow-x-hidden">
@@ -1002,7 +866,7 @@ export default function HoursPage() {
 											mode="single"
 											numberOfMonths={1}
 											selected={new Date()}
-											onSelect={() => {}}
+											onSelect={() => { }}
 											month={calendarMonth}
 											onMonthChange={setCalendarMonth}
 											showOutsideDays={false}
@@ -1022,10 +886,10 @@ export default function HoursPage() {
 												setIsAddAvailabilityOpen(true);
 											}}
 										>
-								<Plus className="h-4 w-4 mr-2" />
+											<Plus className="h-4 w-4 mr-2" />
 											Add Availability
-							</Button>
-						</div>
+										</Button>
+									</div>
 								</div>
 
 								{/* Desktop: two-column layout */}
@@ -1035,7 +899,7 @@ export default function HoursPage() {
 											mode="single"
 											numberOfMonths={1}
 											selected={new Date()}
-											onSelect={() => {}}
+											onSelect={() => { }}
 											month={calendarMonth}
 											onMonthChange={setCalendarMonth}
 											showOutsideDays={false}
@@ -1061,8 +925,8 @@ export default function HoursPage() {
 										</div>
 									</div>
 								</div>
-						</div>
-					)}
+							</div>
+						)}
 					</div>
 					{/* Other elements removed per request */}
 					{/**
@@ -1072,7 +936,7 @@ export default function HoursPage() {
 				</CardContent>
 			</Card>
 
- 
+
 			{/* Add Availability Dialog */}
 			<Dialog open={isAddAvailabilityOpen} onOpenChange={setIsAddAvailabilityOpen}>
 				<DialogContent className="sm:max-w-2xl p-0 overflow-hidden">
@@ -1146,8 +1010,8 @@ export default function HoursPage() {
 							</DialogFooter>
 						</div>
 					</div>
-					</DialogContent>
-				</Dialog>
+				</DialogContent>
+			</Dialog>
 
 			{/* Edit Availability Dialog */}
 			<Dialog open={isEditOpen} onOpenChange={setIsEditOpen}>
@@ -1222,8 +1086,8 @@ export default function HoursPage() {
 							</DialogFooter>
 						</div>
 					</div>
-					</DialogContent>
-				</Dialog>
+				</DialogContent>
+			</Dialog>
 
 			{/* {renderAllAvailabilityByDate()} */}
 		</div>

@@ -3,12 +3,12 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
-import { 
-	Menu, 
-	Home, 
-	Clock, 
-	BookOpen, 
-	FolderOpen, 
+import {
+	Menu,
+	Home,
+	Clock,
+	BookOpen,
+	FolderOpen,
 	LogOut,
 	Search,
 	DollarSign,
@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import { Link, useLocation } from "wouter";
 import { cn } from "@/lib/utils";
-import { getSupabaseClient } from "@/lib/supabase";
+import { useAuthActions } from "@convex-dev/auth/react";
 import ThemeToggle from "@/components/theme-toggle";
 import { usePermissions } from "@/hooks/usePermissions";
 import type { PermissionKey } from "@/lib/access/permissions";
@@ -35,13 +35,13 @@ const navigation: Array<{ name: string; href: string; icon: typeof Home; permiss
 export function MobileNavigation() {
 	const [isOpen, setIsOpen] = useState(false);
 	const [location, setLocation] = useLocation();
-	const supabase = getSupabaseClient();
-	const { has, loading } = usePermissions();
-	const visibleNav = navigation.filter((item) => !item.permission || (!loading && has(item.permission)));
+	const { signOut } = useAuthActions();
+	const { hasPermission, loading } = usePermissions();
+	const visibleNav = navigation.filter((item) => !item.permission || (!loading && hasPermission(item.permission)));
 	const bottomNav = visibleNav.slice(0, 6);
 
 	const handleLogout = async () => {
-		await supabase.auth.signOut();
+		await signOut();
 		setLocation("/auth/login");
 		setIsOpen(false);
 	};
@@ -69,9 +69,9 @@ export function MobileNavigation() {
 									{/* Navigation */}
 									<nav className="flex-1 p-4 space-y-2">
 										{visibleNav.map((item) => {
-											const isActive = location === item.href || 
+											const isActive = location === item.href ||
 												(item.href !== "/dashboard" && location?.startsWith(item.href));
-											
+
 											return (
 												<Link
 													key={item.name}
@@ -109,7 +109,7 @@ export function MobileNavigation() {
 								</div>
 							</SheetContent>
 						</Sheet>
-						
+
 						<div>
 							<h1 className="text-lg font-semibold">Solving Club</h1>
 						</div>
@@ -128,9 +128,9 @@ export function MobileNavigation() {
 			<div className="lg:hidden fixed bottom-0 left-0 right-0 bg-background border-t z-50">
 				<div className="grid grid-cols-6 h-16">
 					{bottomNav.map((item) => {
-						const isActive = location === item.href || 
+						const isActive = location === item.href ||
 							(item.href !== "/dashboard" && location?.startsWith(item.href));
-						
+
 						return (
 							<Link
 								key={item.name}
@@ -160,11 +160,11 @@ interface MobilePageHeaderProps {
 	className?: string;
 }
 
-export function MobilePageHeader({ 
-	title, 
-	description, 
-	actions, 
-	className 
+export function MobilePageHeader({
+	title,
+	description,
+	actions,
+	className
 }: MobilePageHeaderProps) {
 	return (
 		<div className={cn("px-4 py-4 sm:px-6", className)}>
@@ -196,11 +196,11 @@ interface MobileSearchBarProps {
 	className?: string;
 }
 
-export function MobileSearchBar({ 
-	placeholder = "Search...", 
-	value, 
-	onChange, 
-	className 
+export function MobileSearchBar({
+	placeholder = "Search...",
+	value,
+	onChange,
+	className
 }: MobileSearchBarProps) {
 	return (
 		<div className={cn("px-4 py-3", className)}>

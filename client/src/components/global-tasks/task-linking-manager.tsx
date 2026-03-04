@@ -7,19 +7,19 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { 
-  Dialog, 
-  DialogContent, 
-  DialogDescription, 
-  DialogFooter, 
-  DialogHeader, 
-  DialogTitle 
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle
 } from "@/components/ui/dialog";
-import { 
-  Link, 
-  Unlink, 
-  Search, 
-  Plus, 
+import {
+  Link,
+  Unlink,
+  Search,
+  Plus,
   ExternalLink,
   Calendar,
   User,
@@ -30,7 +30,8 @@ import {
 import { toast } from "@/lib/toast";
 import type { GlobalTask } from "@/lib/types/global-tasks";
 import { getGlobalTasks, updateGlobalTask } from "@/lib/api/global-tasks";
-import { getSupabaseClient } from "@/lib/supabase";
+import { useQuery } from "convex/react";
+import { anyApi } from "convex/server";
 
 interface TaskLinkingManagerProps {
   projectId: string;
@@ -50,25 +51,23 @@ interface ProjectTask {
   created_at: string;
 }
 
-export function TaskLinkingManager({ 
-  projectId, 
-  projectTaskId, 
-  onTaskLinked, 
-  onTaskUnlinked 
+export function TaskLinkingManager({
+  projectId,
+  projectTaskId,
+  onTaskLinked,
+  onTaskUnlinked
 }: TaskLinkingManagerProps) {
+  const convexProjectTasks = useQuery(anyApi.projectTasks.getByProject as any, { project_id: projectId }) as ProjectTask[] | undefined;
   const [showLinkDialog, setShowLinkDialog] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [availableTasks, setAvailableTasks] = useState<GlobalTask[]>([]);
-  const [projectTasks, setProjectTasks] = useState<ProjectTask[]>([]);
   const [linkedTasks, setLinkedTasks] = useState<GlobalTask[]>([]);
   const [loading, setLoading] = useState(false);
   const [selectedGlobalTask, setSelectedGlobalTask] = useState<string>('');
   const [selectedProjectTask, setSelectedProjectTask] = useState<string>('');
-
-  const supabase = getSupabaseClient();
+  const projectTasks: ProjectTask[] = convexProjectTasks ?? [];
 
   useEffect(() => {
-    loadProjectTasks();
     loadLinkedTasks();
   }, [projectId]);
 
@@ -80,20 +79,6 @@ export function TaskLinkingManager({
     }
   }, [searchQuery]);
 
-  const loadProjectTasks = async () => {
-    try {
-      const { data, error } = await supabase
-        .from('project_tasks')
-        .select('*')
-        .eq('project_id', projectId)
-        .order('created_at', { ascending: false });
-
-      if (error) throw error;
-      setProjectTasks(data || []);
-    } catch (error) {
-      console.error('Error loading project tasks:', error);
-    }
-  };
 
   const loadLinkedTasks = async () => {
     try {
@@ -143,7 +128,7 @@ export function TaskLinkingManager({
       setSelectedProjectTask('');
       setSearchQuery('');
       setAvailableTasks([]);
-      
+
       await loadLinkedTasks();
       onTaskLinked?.(selectedGlobalTask, selectedProjectTask);
     } catch (error) {
@@ -311,15 +296,14 @@ export function TaskLinkingManager({
                   className="pl-10"
                 />
               </div>
-              
+
               {availableTasks.length > 0 && (
                 <div className="mt-3 space-y-2 max-h-48 overflow-y-auto">
                   {availableTasks.map((task) => (
                     <div
                       key={task.id}
-                      className={`p-3 border rounded-lg cursor-pointer hover:bg-gray-50 ${
-                        selectedGlobalTask === task.id ? 'border-blue-500 bg-blue-50' : ''
-                      }`}
+                      className={`p-3 border rounded-lg cursor-pointer hover:bg-gray-50 ${selectedGlobalTask === task.id ? 'border-blue-500 bg-blue-50' : ''
+                        }`}
                       onClick={() => setSelectedGlobalTask(task.id)}
                     >
                       <div className="flex items-center justify-between">
@@ -388,8 +372,8 @@ export function TaskLinkingManager({
             <Button variant="outline" onClick={() => setShowLinkDialog(false)}>
               Cancel
             </Button>
-            <Button 
-              onClick={handleLinkTask} 
+            <Button
+              onClick={handleLinkTask}
               disabled={loading || !selectedGlobalTask || !selectedProjectTask}
             >
               {loading ? 'Linking...' : 'Link Tasks'}

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { getSupabaseClient } from "@/lib/supabase";
+import { useQuery } from "convex/react";
+import { anyApi } from "convex/server";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -23,11 +24,16 @@ interface Member {
 }
 
 export function ProjectMeetingsTab({ projectId }: ProjectMeetingsTabProps) {
-	const supabase = getSupabaseClient();
+	const myProfile = useQuery(anyApi.profiles.getMyProfile as any) as any;
+	const currentUserId = myProfile?.user_id ?? null;
+	const convexMembers = useQuery(anyApi.profiles.getAllProfiles as any) as any[] | undefined;
 	const [meetings, setMeetings] = useState<ProjectMeetingWithParticipants[]>([]);
-	const [members, setMembers] = useState<Member[]>([]);
+	const members: Member[] = (convexMembers ?? []).map((p: any) => ({
+		id: p.user_id,
+		full_name: p.full_name,
+		avatar_url: p.avatar_url,
+	}));
 	const [loading, setLoading] = useState(false);
-	const [currentUserId, setCurrentUserId] = useState<string | null>(null);
 
 	const [isScheduleOpen, setIsScheduleOpen] = useState(false);
 	const [title, setTitle] = useState("");
@@ -47,70 +53,8 @@ export function ProjectMeetingsTab({ projectId }: ProjectMeetingsTabProps) {
 	const [meetingToDelete, setMeetingToDelete] = useState<ProjectMeetingWithParticipants | null>(null);
 
 	useEffect(() => {
-		loadCurrentUser();
 		loadData();
 	}, [projectId]);
-
-	async function loadCurrentUser() {
-		const { data: { user } } = await supabase.auth.getUser();
-		if (user) {
-			setCurrentUserId(user.id);
-		}
-	}
-
-	async function loadData() {
-		setLoading(true);
-		try {
-			const [meetingsData, membersData] = await Promise.all([
-				getProjectMeetings(projectId),
-				loadMembers(),
-			]);
-			setMeetings(meetingsData);
-			setMembers(membersData);
-		} catch (err) {
-			console.error(err);
-			toast.error("Error", "Failed to load meetings");
-		} finally {
-			setLoading(false);
-		}
-	}
-
-	async function loadMembers(): Promise<Member[]> {
-		const { data: memberRows, error } = await supabase
-			.from("project_members")
-			.select("*")
-			.eq("project_id", projectId);
-
-		if (error) {
-			console.error("Error loading members", error);
-			return [];
-		}
-
-		const baseList = (memberRows as Array<{ user_id: string }> | null) ?? [];
-		if (baseList.length === 0) return [];
-
-		const ids = Array.from(new Set(baseList.map((m) => m.user_id)));
-		const { data: profiles, error: profilesError } = await supabase
-			.from("profiles")
-			.select("id, full_name, avatar_url")
-			.in("id", ids);
-
-		if (profilesError) {
-			console.error("Error loading member profiles", profilesError);
-			return [];
-		}
-
-		const map = (profiles ?? []).reduce((acc, p) => {
-			acc[p.id as string] = p;
-			return acc;
-		}, {} as Record<string, { id: string; full_name?: string; avatar_url?: string }>);
-
-		return ids.map((id) => ({
-			id,
-			full_name: map[id]?.full_name,
-			avatar_url: map[id]?.avatar_url,
-		}));
-	}
 
 	const now = new Date();
 	const { upcoming, past } = useMemo(() => {
@@ -119,10 +63,10 @@ export function ProjectMeetingsTab({ projectId }: ProjectMeetingsTabProps) {
 		const userMeetings = currentUserId
 			? meetings.filter((m) => {
 				// Ensure participants array exists and contains the current user
-				return m.participants && 
-				       Array.isArray(m.participants) && 
-				       m.participants.length > 0 &&
-				       m.participants.some((p) => p.user_id === currentUserId);
+				return m.participants &&
+					Array.isArray(m.participants) &&
+					m.participants.length > 0 &&
+					m.participants.some((p) => p.user_id === currentUserId);
 			})
 			: [];
 
@@ -352,8 +296,8 @@ export function ProjectMeetingsTab({ projectId }: ProjectMeetingsTabProps) {
 							Schedule meetings, see upcoming calls, and review meeting history.
 						</p>
 					</div>
-					<Dialog open={isScheduleOpen} onOpenChange={(open) => { 
-						setIsScheduleOpen(open); 
+					<Dialog open={isScheduleOpen} onOpenChange={(open) => {
+						setIsScheduleOpen(open);
 						if (!open) {
 							resetForm();
 							setEditingMeetingId(null);
@@ -369,7 +313,7 @@ export function ProjectMeetingsTab({ projectId }: ProjectMeetingsTabProps) {
 							<DialogHeader>
 								<DialogTitle>{editingMeetingId ? "Edit Meeting" : "Schedule Meeting"}</DialogTitle>
 								<DialogDescription>
-									{editingMeetingId 
+									{editingMeetingId
 										? "Update the meeting details. Participants will be notified of changes."
 										: "Create a new meeting for this project. Participants will be able to join via the link."
 									}
@@ -445,11 +389,10 @@ export function ProjectMeetingsTab({ projectId }: ProjectMeetingsTabProps) {
 													key={m.id}
 													type="button"
 													onClick={() => toggleParticipant(m.id)}
-													className={`px-2 py-1 rounded-full border text-xs flex items-center gap-1 ${
-														selected
+													className={`px-2 py-1 rounded-full border text-xs flex items-center gap-1 ${selected
 															? "bg-primary text-primary-foreground border-primary"
 															: "bg-background text-foreground border-border"
-													} ${conflicted ? "ring-2 ring-amber-500" : ""}`}
+														} ${conflicted ? "ring-2 ring-amber-500" : ""}`}
 												>
 													<Users className="h-3 w-3" />
 													<span>{m.full_name || "Member"}</span>
@@ -490,8 +433,8 @@ export function ProjectMeetingsTab({ projectId }: ProjectMeetingsTabProps) {
 									Cancel
 								</Button>
 								<Button onClick={handleSchedule} disabled={saving}>
-									{saving 
-										? (editingMeetingId ? "Updating..." : "Scheduling...") 
+									{saving
+										? (editingMeetingId ? "Updating..." : "Scheduling...")
 										: (editingMeetingId ? "Update" : "Schedule")
 									}
 								</Button>
@@ -566,16 +509,16 @@ export function ProjectMeetingsTab({ projectId }: ProjectMeetingsTabProps) {
 										<div className="flex items-center gap-2">
 											{m.created_by === currentUserId && (
 												<>
-													<Button 
-														variant="outline" 
+													<Button
+														variant="outline"
 														size="sm"
 														onClick={() => handleStartEdit(m)}
 													>
 														<Edit className="h-4 w-4 mr-1" />
 														Edit
 													</Button>
-													<Button 
-														variant="outline" 
+													<Button
+														variant="outline"
 														size="sm"
 														onClick={() => handleDeleteClick(m)}
 													>
@@ -642,16 +585,16 @@ export function ProjectMeetingsTab({ projectId }: ProjectMeetingsTabProps) {
 											<div className="flex items-center gap-2">
 												{m.created_by === currentUserId && (
 													<>
-														<Button 
-															variant="outline" 
+														<Button
+															variant="outline"
 															size="sm"
 															onClick={() => handleStartEdit(m)}
 														>
 															<Edit className="h-4 w-4 mr-1" />
 															Edit
 														</Button>
-														<Button 
-															variant="outline" 
+														<Button
+															variant="outline"
 															size="sm"
 															onClick={() => handleDeleteClick(m)}
 														>
@@ -730,8 +673,8 @@ export function ProjectMeetingsTab({ projectId }: ProjectMeetingsTabProps) {
 						</DialogDescription>
 					</DialogHeader>
 					<DialogFooter>
-						<Button 
-							variant="outline" 
+						<Button
+							variant="outline"
 							onClick={() => {
 								setIsDeleteDialogOpen(false);
 								setMeetingToDelete(null);
@@ -740,8 +683,8 @@ export function ProjectMeetingsTab({ projectId }: ProjectMeetingsTabProps) {
 						>
 							Cancel
 						</Button>
-						<Button 
-							variant="destructive" 
+						<Button
+							variant="destructive"
 							onClick={handleConfirmDelete}
 							disabled={saving}
 						>

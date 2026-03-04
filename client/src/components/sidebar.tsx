@@ -2,7 +2,7 @@
 import { Link, useLocation } from "wouter";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { getSupabaseClient } from "@/lib/supabase";
+import { useAuthActions } from "@convex-dev/auth/react";
 import { usePermissions } from "@/hooks/usePermissions";
 import type { PermissionKey } from "@/lib/access/permissions";
 import {
@@ -38,12 +38,12 @@ export const nav: NavItem[] = [
 export default function Sidebar() {
 	const [pathname] = useLocation();
 	const [, setLocation] = useLocation();
-	const supabase = getSupabaseClient();
-	const { has, loading } = usePermissions();
-	const visibleNav = nav.filter((item) => !item.permission || (!loading && has(item.permission)));
+	const { signOut } = useAuthActions();
+	const { hasPermission, loading } = usePermissions();
+	const visibleNav = nav.filter((item) => !item.permission || (!loading && hasPermission(item.permission)));
 
 	async function onLogout() {
-		await supabase.auth.signOut();
+		await signOut();
 		setLocation("/auth/login");
 	}
 

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { getSupabaseClient } from "@/lib/supabase";
+import { useAuthActions } from "@convex-dev/auth/react";
 import { Button } from "@/components/ui/button";
 import { useLocation } from "wouter";
 import { toast } from "@/lib/toast";
@@ -11,7 +11,7 @@ import { Eye, EyeOff, Loader2 } from "lucide-react";
 
 export default function LoginPage() {
 	const [, setLocation] = useLocation();
-	const supabase = getSupabaseClient();
+	const { signIn } = useAuthActions();
 	const [email, setEmail] = useState("");
 	const [password, setPassword] = useState("");
 	const [loading, setLoading] = useState(false);
@@ -21,7 +21,7 @@ export default function LoginPage() {
 	async function onLogin(e: React.FormEvent) {
 		e.preventDefault();
 		setErrors({});
-		
+
 		// Validate form data
 		const validation = validateForm(loginSchema, { email, password });
 		if (!validation.success) {
@@ -31,19 +31,19 @@ export default function LoginPage() {
 
 		setLoading(true);
 		try {
-			const { error } = await supabase.auth.signInWithPassword({ email, password });
-			if (error) {
-				toast.error("Login Failed", error.message);
+			const result = await signIn("password", { email, password, flow: "signIn" });
+			if (!result.signingIn) {
+				toast.error("Login Failed", "Unable to sign in with the provided credentials.");
 				setLoading(false);
 				return;
 			}
 			toast.success("Welcome back!", "You've been successfully logged in.");
-			// Small delay to ensure session is set before redirect
 			setTimeout(() => {
 				setLocation("/dashboard");
 			}, 100);
-		} catch {
-			toast.error("Login Failed", "An unexpected error occurred. Please try again.");
+		} catch (error) {
+			const message = error instanceof Error ? error.message : "An unexpected error occurred. Please try again.";
+			toast.error("Login Failed", message);
 			setLoading(false);
 		}
 	}

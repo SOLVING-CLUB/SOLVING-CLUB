@@ -1,12 +1,12 @@
 
-import { useEffect, useState, useCallback } from "react";
-import { getSupabaseClient } from "@/lib/supabase";
+import { useState, useEffect } from "react";
+import { useQuery, useMutation } from "convex/react";
+import { anyApi } from "convex/server";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import {
 	DropdownMenu,
 	DropdownMenuContent,
@@ -17,12 +17,12 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "sonner";
-import { 
-	Plus, 
-	Users, 
-	Calendar, 
-	FileText, 
-	Settings, 
+import {
+	Plus,
+	Users,
+	Calendar,
+	FileText,
+	Settings,
 	UserPlus,
 	Send,
 	MoreVertical,
@@ -33,22 +33,6 @@ import { Link, useParams, useLocation } from "wouter";
 import { ProjectFinanceManager } from "@/components/project-finance/project-finance-manager";
 import { ProjectTaskTracker } from "@/components/project-tasks/ProjectTaskTracker";
 import FileUpload from "@/components/file-upload";
-
-interface Project {
-	id: string;
-	name: string;
-	description: string;
-	    status: 'planning' | 'active' | 'completed' | 'on-hold';
-	created_at: string;
-	updated_at: string;
-	owner_id: string;
-	client_name?: string;
-	client_email?: string;
-	client_company?: string;
-	client_phone?: string;
-	client_notes?: string;
-	documentation?: string | null;
-}
 
 interface Member {
 	id: string;
@@ -76,21 +60,45 @@ export default function ProjectDetailPage() {
 	const params = useParams();
 	const [location] = useLocation();
 	const projectId = params.id as string;
-	const supabase = getSupabaseClient();
-	
-	const [project, setProject] = useState<Project | null>(null);
-	const [members, setMembers] = useState<Member[]>([]);
-	const [messages, setMessages] = useState<Message[]>([]);
-	const [loading, setLoading] = useState(false);
-	
+
+	// Convex queries
+	const projectData = useQuery(anyApi.projects.getProjectById as any, { id: projectId }) as any;
+	const membersRaw = useQuery(anyApi.projects.getProjectMembers as any, projectId ? { project_id: projectId as any } : "skip") as any[] | undefined;
+	const messagesRaw = useQuery(anyApi.messages.getProjectMessages as any, { project_id: projectId }) as any[] | undefined;
+	const sendMessageMutation = useMutation(anyApi.messages.sendProjectMessage as any);
+
+	// Adapt members data
+	const members: Member[] = (membersRaw ?? []).map((m: any) => ({
+		id: m._id,
+		user_id: m.user_id,
+		role: m.role,
+		joined_at: m.created_at,
+		user: {
+			full_name: m.profile?.full_name,
+			avatar_url: m.profile?.avatar_url,
+		},
+	}));
+
+	// Adapt messages data
+	const messages: Message[] = (messagesRaw ?? []).map((m: any) => ({
+		id: m._id,
+		content: m.content,
+		created_at: m.created_at,
+		user_id: m.user_id,
+		user: {
+			full_name: m.user?.full_name,
+			avatar_url: m.user?.avatar_url,
+		},
+	}));
+
 	// Initialize activeTab from URL hash, default to "overview"
 	const getInitialTab = () => {
-		const hash = window.location.hash.slice(1); // Remove the '#'
+		const hash = window.location.hash.slice(1);
 		const validTabs = ['overview', 'tasks', 'members', 'files', 'finance', 'meetings', 'chat'];
 		return validTabs.includes(hash) ? hash : 'overview';
 	};
 	const [activeTab, setActiveTab] = useState(getInitialTab);
-	
+
 	// Update tab when hash changes
 	useEffect(() => {
 		const updateTabFromHash = () => {
@@ -100,170 +108,40 @@ export default function ProjectDetailPage() {
 				setActiveTab(hash);
 			}
 		};
-		
-		// Update on location change
 		updateTabFromHash();
-		
-		// Also listen for hashchange events (in case hash changes without navigation)
 		window.addEventListener('hashchange', updateTabFromHash);
-		
 		return () => {
 			window.removeEventListener('hashchange', updateTabFromHash);
 		};
 	}, [location]);
-	
-	
+
 	// Chat
 	const [newMessage, setNewMessage] = useState("");
-
-	useEffect(() => {
-		if (projectId) {
-			// defer to the effect declared after loadProjectData
-		}
-	}, [projectId]);
-
-	const loadProjectData = useCallback(async () => {
-		setLoading(true);
-		const { data: { user } } = await supabase.auth.getUser();
-		if (!user) return;
-
-		// Load project
-		const { data: projectData, error: projectError } = await supabase
-			.from("projects")
-			.select("*")
-			.eq("id", projectId)
-			.single();
-
-		if (projectError) {
-			toast.error("Failed to load project");
-			setLoading(false);
-			return;
-		}
-
-		setProject(projectData);
-
-		// Load members then enrich with profiles
-		const { data: memberRows } = await supabase
-			.from("project_members")
-			.select("*")
-			.eq("project_id", projectId);
-
-		const memberList = (memberRows as Array<{ id: string; user_id: string; role: Member['role']; joined_at: string }> | null) ?? [];
-		let membersEnriched: Member[] = [];
-		if (memberList.length > 0) {
-			const ids = Array.from(new Set(memberList.map(m => m.user_id)));
-			const { data: profiles } = await supabase
-				.from('profiles')
-				.select('id, full_name, avatar_url')
-				.in('id', ids);
-			const map = ((profiles ?? []) as Array<{ id: string; full_name?: string; avatar_url?: string }>).reduce((acc, p) => {
-				acc[p.id] = p;
-				return acc;
-			}, {} as Record<string, { id: string; full_name?: string; avatar_url?: string }>);
-			membersEnriched = memberList.map(m => ({
-				id: m.id,
-				user_id: m.user_id,
-				role: m.role,
-				joined_at: m.joined_at,
-				user: { full_name: map[m.user_id]?.full_name, avatar_url: map[m.user_id]?.avatar_url },
-			}));
-		}
-		setMembers(membersEnriched);
-
-		// Load messages then enrich with profiles
-		const { data: messageRows } = await supabase
-			.from("project_messages")
-			.select("*")
-			.eq("project_id", projectId)
-			.order("created_at", { ascending: true });
-		const msgList = (messageRows as Array<{ id: string; user_id: string; content: string; created_at: string }> | null) ?? [];
-		let messagesEnriched: Message[] = [];
-		if (msgList.length > 0) {
-			const ids = Array.from(new Set(msgList.map(m => m.user_id)));
-			const { data: profiles } = await supabase
-				.from('profiles')
-				.select('id, full_name, avatar_url')
-				.in('id', ids);
-			const map = ((profiles ?? []) as Array<{ id: string; full_name?: string; avatar_url?: string }>).reduce((acc, p) => {
-				acc[p.id] = p;
-				return acc;
-			}, {} as Record<string, { id: string; full_name?: string; avatar_url?: string }>);
-			messagesEnriched = msgList.map(m => ({
-				id: m.id,
-				content: m.content,
-				created_at: m.created_at,
-				user_id: m.user_id,
-				user: { full_name: map[m.user_id]?.full_name, avatar_url: map[m.user_id]?.avatar_url },
-			}));
-		}
-		setMessages(messagesEnriched);
-        setLoading(false);
-    }, [projectId, supabase]);
-
-	useEffect(() => {
-		if (projectId) {
-			loadProjectData();
-			// Realtime subscriptions
-			const channel = supabase
-				.channel(`project-${projectId}`)
-				.on('postgres_changes', { event: '*', schema: 'public', table: 'project_members', filter: `project_id=eq.${projectId}` }, () => loadProjectData())
-				.on('postgres_changes', { event: '*', schema: 'public', table: 'project_messages', filter: `project_id=eq.${projectId}` }, () => loadProjectData())
-				.on('postgres_changes', { event: '*', schema: 'public', table: 'project_files', filter: `project_id=eq.${projectId}` }, () => loadProjectData())
-				.subscribe();
-
-			return () => {
-				supabase.removeChannel(channel);
-			};
-		}
-	}, [projectId, loadProjectData, supabase]);
-
 
 	async function sendMessage() {
 		if (!newMessage.trim()) {
 			toast.error("Message cannot be empty");
 			return;
 		}
-
-		const { data: { user } } = await supabase.auth.getUser();
-		if (!user) return;
-
-		const { error } = await supabase
-			.from("project_messages")
-			.insert({
-				project_id: projectId,
-				user_id: user.id,
-				content: newMessage
-			});
-
-		if (error) {
+		try {
+			await sendMessageMutation({ project_id: projectId, content: newMessage } as any);
+			setNewMessage("");
+		} catch (err: any) {
 			toast.error("Failed to send message");
-			return;
 		}
-
-		setNewMessage("");
-		loadProjectData();
 	}
 
 	const getStatusColor = (status: string) => {
 		switch (status) {
-					case 'planning': return 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200';
-		case 'active': return 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200';
-		case 'completed': return 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200';
-		case 'on-hold': return 'bg-gray-100 text-gray-800 dark:bg-gray-900 dark:text-gray-200';
-		default: return 'bg-gray-100 text-gray-800 dark:bg-gray-900 dark:text-gray-200';
+			case 'planning': return 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200';
+			case 'active': return 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200';
+			case 'completed': return 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200';
+			case 'on-hold': return 'bg-gray-100 text-gray-800 dark:bg-gray-900 dark:text-gray-200';
+			default: return 'bg-gray-100 text-gray-800 dark:bg-gray-900 dark:text-gray-200';
 		}
 	};
 
-	const getPriorityColor = (priority: string) => {
-		switch (priority) {
-					case 'high': return 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200';
-		case 'medium': return 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200';
-		case 'low': return 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200';
-		default: return 'bg-gray-100 text-gray-800 dark:bg-gray-900 dark:text-gray-200';
-		}
-	};
-
-	if (loading && !project) {
+	if (projectData === undefined) {
 		return (
 			<div className="w-full max-w-6xl lg:max-w-none mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
 				<Card>
@@ -276,7 +154,7 @@ export default function ProjectDetailPage() {
 		);
 	}
 
-	if (!project) {
+	if (!projectData) {
 		return (
 			<div className="w-full max-w-6xl lg:max-w-none mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
 				<Card>
@@ -306,18 +184,18 @@ export default function ProjectDetailPage() {
 										← Back
 									</Button>
 								</Link>
-								<CardTitle className="text-2xl">{project.name}</CardTitle>
-								<Badge className={getStatusColor(project.status)}>
-									{project.status.charAt(0).toUpperCase() + project.status.slice(1)}
+								<CardTitle className="text-2xl">{projectData.name}</CardTitle>
+								<Badge className={getStatusColor(projectData.status)}>
+									{(projectData.status as string).charAt(0).toUpperCase() + (projectData.status as string).slice(1)}
 								</Badge>
 							</div>
-							<CardDescription>{project.description}</CardDescription>
-							{(project.client_name || project.client_company) && (
+							<CardDescription>{projectData.description}</CardDescription>
+							{(projectData.client_name || projectData.client_company) && (
 								<div className="mt-2 text-sm text-muted-foreground flex items-center gap-2">
 									<User className="h-4 w-4" />
-									<span>{project.client_name || 'Client'}</span>
-									{project.client_company && (
-										<span className="text-muted-foreground/80">— {project.client_company}</span>
+									<span>{projectData.client_name || 'Client'}</span>
+									{projectData.client_company && (
+										<span className="text-muted-foreground/80">— {projectData.client_company}</span>
 									)}
 								</div>
 							)}
@@ -337,7 +215,7 @@ export default function ProjectDetailPage() {
 				</CardHeader>
 			</Card>
 
-			{/* Tabs - tab bar hidden on desktop when project sidebar is shown */}
+			{/* Tabs */}
 			<Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
 				<div className="lg:hidden">
 					<TabsList className="grid w-full grid-cols-7">
@@ -376,9 +254,7 @@ export default function ProjectDetailPage() {
 							</CardHeader>
 							<CardContent>
 								<div className="text-3xl font-bold">-</div>
-								<p className="text-sm text-muted-foreground">
-									View in Tasks tab
-								</p>
+								<p className="text-sm text-muted-foreground">View in Tasks tab</p>
 							</CardContent>
 						</Card>
 
@@ -390,9 +266,7 @@ export default function ProjectDetailPage() {
 								</CardTitle>
 							</CardHeader>
 							<CardContent>
-								<div className="text-3xl font-bold">
-									-
-								</div>
+								<div className="text-3xl font-bold">-</div>
 								<p className="text-sm text-muted-foreground">Tasks completed</p>
 							</CardContent>
 						</Card>
@@ -423,6 +297,9 @@ export default function ProjectDetailPage() {
 										</div>
 									</div>
 								))}
+								{messages.length === 0 && (
+									<p className="text-sm text-muted-foreground">No recent activity.</p>
+								)}
 							</div>
 						</CardContent>
 					</Card>
@@ -462,9 +339,7 @@ export default function ProjectDetailPage() {
 										<div className="flex-1">
 											<div className="flex items-center gap-2 mb-1">
 												<h4 className="font-medium">{member.user.full_name}</h4>
-												<Badge variant="outline">
-													{member.role}
-												</Badge>
+												<Badge variant="outline">{member.role}</Badge>
 											</div>
 											<p className="text-sm text-muted-foreground">
 												Joined {new Date(member.joined_at).toLocaleDateString()}
@@ -482,12 +357,12 @@ export default function ProjectDetailPage() {
 
 				{/* Files Tab */}
 				<TabsContent value="files" className="space-y-6">
-					<FileUpload projectId={projectId} onFileUploaded={loadProjectData} />
+					<FileUpload projectId={projectId} onFileUploaded={() => { }} />
 				</TabsContent>
 
 				{/* Finance Tab */}
 				<TabsContent value="finance" className="space-y-6">
-					<ProjectFinanceManager projectId={projectId} projectName={project?.name || ''} />
+					<ProjectFinanceManager projectId={projectId} projectName={projectData?.name || ''} />
 				</TabsContent>
 
 				{/* Chat Tab */}
@@ -518,14 +393,14 @@ export default function ProjectDetailPage() {
 									</div>
 								))}
 							</div>
-							
+
 							{/* Message Input */}
 							<div className="flex gap-2">
 								<Input
 									placeholder="Type a message..."
 									value={newMessage}
 									onChange={(e) => setNewMessage(e.target.value)}
-									onKeyPress={(e) => e.key === 'Enter' && sendMessage()}
+									onKeyDown={(e) => e.key === 'Enter' && sendMessage()}
 								/>
 								<Button onClick={sendMessage} disabled={!newMessage.trim()}>
 									<Send className="h-4 w-4" />
@@ -535,7 +410,6 @@ export default function ProjectDetailPage() {
 					</Card>
 				</TabsContent>
 			</Tabs>
-
 		</div>
 	);
 }

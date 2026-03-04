@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { getSupabaseClient } from "@/lib/supabase";
+import { useAuthActions } from "@convex-dev/auth/react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -10,7 +10,7 @@ import { Loader2, ArrowLeft } from "lucide-react";
 import { Link } from "wouter";
 
 export default function ForgotPasswordPage() {
-	const supabase = getSupabaseClient();
+	const { signIn } = useAuthActions();
 	const [email, setEmail] = useState("");
 	const [loading, setLoading] = useState(false);
 	const [sent, setSent] = useState(false);
@@ -19,7 +19,7 @@ export default function ForgotPasswordPage() {
 	async function onSubmit(e: React.FormEvent) {
 		e.preventDefault();
 		setErrors({});
-		
+
 		const validation = validateForm(emailSchema, email);
 		if (!validation.success) {
 			setErrors(validation.errors || {});
@@ -28,17 +28,11 @@ export default function ForgotPasswordPage() {
 
 		setLoading(true);
 		try {
-			const { error } = await supabase.auth.resetPasswordForEmail(email, {
-				redirectTo: `${window.location.origin}/auth/update-password`,
-			});
-			if (error) {
-				toast.error("Reset Failed", error.message);
-				return;
-			}
+			await signIn("password", { email, flow: "reset" });
 			toast.success("Reset Link Sent", "Check your email for password reset instructions.");
 			setSent(true);
-		} catch {
-			toast.error("Reset Failed", "An unexpected error occurred. Please try again.");
+		} catch (err: any) {
+			toast.error("Reset Failed", err?.message ?? "An unexpected error occurred. Please try again.");
 		} finally {
 			setLoading(false);
 		}
@@ -46,8 +40,8 @@ export default function ForgotPasswordPage() {
 
 	if (sent) {
 		return (
-			<AuthCard 
-				title="Check your email" 
+			<AuthCard
+				title="Check your email"
 				description="We've sent password reset instructions to your email address"
 			>
 				<div className="space-y-4 text-center">
@@ -63,8 +57,8 @@ export default function ForgotPasswordPage() {
 								Back to Login
 							</Link>
 						</Button>
-						<Button 
-							variant="outline" 
+						<Button
+							variant="outline"
 							onClick={() => setSent(false)}
 							className="w-full"
 						>
@@ -77,8 +71,8 @@ export default function ForgotPasswordPage() {
 	}
 
 	return (
-		<AuthCard 
-			title="Forgot password" 
+		<AuthCard
+			title="Forgot password"
 			description="Enter your email address and we'll send you a reset link"
 			footer={
 				<Link href="/auth/login" className="hover:underline flex items-center gap-2">
@@ -90,13 +84,13 @@ export default function ForgotPasswordPage() {
 			<form onSubmit={onSubmit} className="space-y-4">
 				<div className="space-y-2">
 					<Label htmlFor="email">Email</Label>
-					<Input 
-						id="email" 
-						type="email" 
-						value={email} 
-						onChange={(e) => setEmail(e.target.value)} 
+					<Input
+						id="email"
+						type="email"
+						value={email}
+						onChange={(e) => setEmail(e.target.value)}
 						className={errors.email ? "border-red-500" : ""}
-						required 
+						required
 					/>
 					{errors.email && (
 						<p className="text-sm text-red-600">{errors.email[0]}</p>
@@ -116,4 +110,3 @@ export default function ForgotPasswordPage() {
 		</AuthCard>
 	);
 }
-

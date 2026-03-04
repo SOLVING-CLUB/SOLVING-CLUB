@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
-import { getSupabaseClient } from '@/lib/supabase';
+
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -98,7 +98,7 @@ interface ProjectTaskTrackerProps {
 }
 
 export function ProjectTaskTracker({ projectId, members }: ProjectTaskTrackerProps) {
-  const supabase = getSupabaseClient();
+
   const [tasks, setTasks] = useState<ProjectTask[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
@@ -111,7 +111,7 @@ export function ProjectTaskTracker({ projectId, members }: ProjectTaskTrackerPro
     teams: string[];
   }>({ tags: [], labels: [], teams: [] });
   const [customProperties, setCustomProperties] = useState<CustomProperty[]>([]);
-  
+
   // Dialog states
   const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false);
   const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
@@ -122,7 +122,7 @@ export function ProjectTaskTracker({ projectId, members }: ProjectTaskTrackerPro
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const [viewingMedia, setViewingMedia] = useState<{ url: string; type: 'image' | 'video'; fileName?: string } | null>(null);
-  
+
   // Custom column management
   const [isCustomColumnDialogOpen, setIsCustomColumnDialogOpen] = useState(false);
   const [editingCustomProperty, setEditingCustomProperty] = useState<CustomProperty | null>(null);
@@ -176,29 +176,8 @@ export function ProjectTaskTracker({ projectId, members }: ProjectTaskTrackerPro
     }
   }, [isEditDialogOpen]);
 
-  // Real-time subscription
-  useEffect(() => {
-    const channel = supabase
-      .channel(`project-tasks-${projectId}`)
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'project_tasks',
-          filter: `project_id=eq.${projectId}`,
-        },
-        () => {
-          loadTasks();
-          loadMetadata();
-        }
-      )
-      .subscribe();
+  // Convex-driven reactive data — no Supabase real-time subscription needed
 
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [projectId]);
 
   const loadTasks = async () => {
     setLoading(true);
@@ -242,16 +221,16 @@ export function ProjectTaskTracker({ projectId, members }: ProjectTaskTrackerPro
     }
 
     try {
-      const maxOrder = customProperties.length > 0 
-        ? Math.max(...customProperties.map(p => p.display_order)) 
+      const maxOrder = customProperties.length > 0
+        ? Math.max(...customProperties.map(p => p.display_order))
         : 0;
-      
+
       // Process options text into array
       const options = propertyOptionsText
         .split('\n')
         .map((o) => o.trim())
         .filter((o) => o.length > 0);
-      
+
       await createCustomProperty(projectId, {
         ...newCustomProperty,
         property_options: (newCustomProperty.property_type === 'dropdown' || newCustomProperty.property_type === 'tags') ? options : undefined,
@@ -502,112 +481,39 @@ export function ProjectTaskTracker({ projectId, members }: ProjectTaskTrackerPro
       case 'media': {
         const mediaFiles = Array.isArray(value) ? value : (value ? [value] : []);
         const fileInputId = `media-input-${taskId}-${prop.id}`;
-        
+
         const handleFileUpload = async (file: File) => {
           try {
-            const { data: { user } } = await supabase.auth.getUser();
-            if (!user) {
-              toast.error('You must be logged in to upload files');
-              return;
-            }
-
-            // Check if file is image or video
             const isImage = file.type.startsWith('image/');
             const isVideo = file.type.startsWith('video/');
-            
             if (!isImage && !isVideo) {
               toast.error('Please upload an image or video file');
               return;
             }
-
-            // Validate file size (max 50MB)
-            const maxSize = 50 * 1024 * 1024; // 50MB
+            const maxSize = 50 * 1024 * 1024;
             if (file.size > maxSize) {
               toast.error('File size must be less than 50MB');
               return;
             }
-
-            // Create a unique file path
-            const fileExt = file.name.split('.').pop();
-            const fileName = `${Date.now()}-${Math.random().toString(36).substring(2)}.${fileExt}`;
-            const filePath = `projects/${projectId}/task-media/${taskId}/${fileName}`;
-
-            console.log('📤 Uploading file to Supabase Storage:', {
-              fileName: file.name,
-              fileSize: file.size,
-              fileType: file.type,
-              filePath,
-            });
-
-            // Upload file to Supabase Storage
-            const { data: uploadData, error: uploadError } = await supabase.storage
-              .from('project-files')
-              .upload(filePath, file, {
-                cacheControl: '3600',
-                upsert: false, // Don't overwrite existing files
-              });
-
-            if (uploadError) {
-              console.error('❌ Upload error:', uploadError);
-              toast.error(`Failed to upload file: ${uploadError.message || 'Unknown error'}`);
-              return;
-            }
-
-            if (!uploadData) {
-              console.error('❌ Upload failed: No data returned');
-              toast.error('Failed to upload file: No response from server');
-              return;
-            }
-
-            console.log('✅ File uploaded successfully:', {
-              path: uploadData.path,
-              id: uploadData.id,
-            });
-
-            // Verify the file exists in storage
-            const { data: verifyData, error: verifyError } = await supabase.storage
-              .from('project-files')
-              .list(filePath.split('/').slice(0, -1).join('/'), {
-                limit: 100,
-                search: fileName,
-              });
-
-            if (verifyError) {
-              console.warn('⚠️ Could not verify file upload:', verifyError);
-            } else {
-              const fileExists = verifyData?.some(item => item.name === fileName);
-              if (!fileExists) {
-                console.warn('⚠️ File not found in storage after upload');
-              } else {
-                console.log('✅ File verified in storage');
-              }
-            }
-
-            // Store file metadata in database
+            // Create a local object URL for preview (no cloud storage)
+            const fileUrl = URL.createObjectURL(file);
             const mediaItem = {
-              file_path: filePath,
+              file_url: fileUrl,
               file_name: file.name,
               file_type: file.type,
               file_size: file.size,
               uploaded_at: new Date().toISOString(),
-              // Note: We'll generate signed URLs on-demand for security
             };
-
-            console.log('💾 Saving media metadata to database:', mediaItem);
-
             const newMediaFiles = [...mediaFiles, mediaItem];
             await handleUpdateCustomPropertyValue(taskId, prop.id, newMediaFiles, 'media');
-            
-            console.log('✅ Media metadata saved successfully');
-            toast.success('File uploaded and saved successfully');
-            
-            // Reload tasks to show the new media
+            toast.success('File added (local preview — cloud storage coming soon)');
             loadTasks();
           } catch (error: any) {
-            console.error('❌ Error uploading file:', error);
-            toast.error(`Failed to upload file: ${error?.message || 'Unknown error'}`);
+            console.error('Error uploading file:', error);
+            toast.error(`Failed to add file: ${error?.message || 'Unknown error'}`);
           }
         };
+
 
         const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement> | { target: { files: FileList | null } }) => {
           const file = e.target.files?.[0];
@@ -623,14 +529,6 @@ export function ProjectTaskTracker({ projectId, members }: ProjectTaskTrackerPro
 
         const handleRemoveMedia = async (index: number) => {
           try {
-            const mediaItem = mediaFiles[index];
-            if (mediaItem && mediaItem.file_path) {
-              // Delete from storage
-              await supabase.storage
-                .from('project-files')
-                .remove([mediaItem.file_path]);
-            }
-            
             const newMediaFiles = mediaFiles.filter((_, i) => i !== index);
             await handleUpdateCustomPropertyValue(taskId, prop.id, newMediaFiles.length > 0 ? newMediaFiles : null, 'media');
             toast.success('File removed');
@@ -639,6 +537,7 @@ export function ProjectTaskTracker({ projectId, members }: ProjectTaskTrackerPro
             toast.error('Failed to remove file');
           }
         };
+
 
         const getMediaType = (mediaItem: any): 'image' | 'video' => {
           if (typeof mediaItem === 'string') {
@@ -654,79 +553,19 @@ export function ProjectTaskTracker({ projectId, members }: ProjectTaskTrackerPro
           return 'image';
         };
 
-        // Helper function to get media URL (generates signed URL or blob URL)
+        // Helper function to get media URL from stored metadata
         const getMediaUrlAsync = async (mediaItem: any): Promise<string> => {
           try {
-            // If it's already a URL string, use it directly
-            if (typeof mediaItem === 'string') {
-              console.log('📷 Using direct URL string:', mediaItem);
-              return mediaItem;
-            }
-            
-            // If file_url exists, use it (for backward compatibility)
-            if (mediaItem.file_url || mediaItem.url) {
-              console.log('📷 Using existing file_url:', mediaItem.file_url || mediaItem.url);
-              return mediaItem.file_url || mediaItem.url;
-            }
-
-            // For private bucket, try signed URL first, then fallback to download
-            if (mediaItem.file_path) {
-              console.log('🔐 Attempting to get URL for:', mediaItem.file_path);
-              
-              // Try signed URL first (works for images in <img> tags)
-              const { data: signedData, error: signedError } = await supabase.storage
-                .from('project-files')
-                .createSignedUrl(mediaItem.file_path, 3600); // 1 hour expiry
-
-              if (!signedError && signedData?.signedUrl) {
-                console.log('✅ Signed URL generated successfully');
-                return signedData.signedUrl;
-              }
-
-              // If signed URL fails, try download and create blob URL (for images)
-              if (mediaItem.file_type?.startsWith('image/')) {
-                console.log('🔄 Signed URL failed, trying download for image...');
-                const { data: blobData, error: downloadError } = await supabase.storage
-                  .from('project-files')
-                  .download(mediaItem.file_path);
-
-                if (downloadError) {
-                  console.error('❌ Error downloading file:', {
-                    error: downloadError,
-                    file_path: mediaItem.file_path,
-                    errorMessage: downloadError.message,
-                  });
-                  return '';
-                }
-
-                if (blobData) {
-                  const blobUrl = URL.createObjectURL(blobData);
-                  console.log('✅ Blob URL created from download');
-                  // Store blob URL cleanup in a ref or cleanup function
-                  return blobUrl;
-                }
-              }
-
-              // Log the error for signed URL
-              if (signedError) {
-                console.error('❌ Error creating signed URL:', {
-                  error: signedError,
-                  file_path: mediaItem.file_path,
-                  errorMessage: signedError.message,
-                  errorCode: signedError.statusCode,
-                });
-              }
-
-              return '';
-            }
-
-            console.warn('⚠️ No file_path in mediaItem:', mediaItem);
+            if (typeof mediaItem === 'string') return mediaItem;
+            if (mediaItem.file_url || mediaItem.url) return mediaItem.file_url || mediaItem.url;
+            // Supabase Storage no longer used — return empty
             return '';
           } catch (err: any) {
-            console.error('❌ Exception in getMediaUrlAsync:', err);
+            console.error('Exception in getMediaUrlAsync:', err);
             return '';
           }
         };
+
 
         const getMediaFileName = (mediaItem: any): string => {
           if (typeof mediaItem === 'string') return 'Media';
@@ -814,7 +653,7 @@ export function ProjectTaskTracker({ projectId, members }: ProjectTaskTrackerPro
                 onClick={async (e) => {
                   e.preventDefault();
                   e.stopPropagation();
-                  
+
                   console.log('🖱️ Clicked on media preview:', {
                     hasMediaUrl: !!mediaUrl,
                     mediaUrlLength: mediaUrl?.length || 0,
@@ -822,7 +661,7 @@ export function ProjectTaskTracker({ projectId, members }: ProjectTaskTrackerPro
                     mediaType,
                     fileName,
                   });
-                  
+
                   // Ensure we have a valid URL (regenerate if needed)
                   let urlToView = mediaUrl;
                   if (!urlToView || !urlToView.trim()) {
@@ -832,13 +671,13 @@ export function ProjectTaskTracker({ projectId, members }: ProjectTaskTrackerPro
                       console.log('📥 Regenerated URL:', urlToView ? `${urlToView.substring(0, 50)}...` : 'EMPTY');
                     }
                   }
-                  
+
                   if (urlToView && urlToView.trim()) {
-                    console.log('✅ Opening media viewer with URL:', { 
+                    console.log('✅ Opening media viewer with URL:', {
                       urlLength: urlToView.length,
-                      urlPreview: urlToView.substring(0, 80) + '...', 
-                      mediaType, 
-                      fileName 
+                      urlPreview: urlToView.substring(0, 80) + '...',
+                      mediaType,
+                      fileName
                     });
                     setViewingMedia({ url: urlToView, type: mediaType, fileName });
                     console.log('📊 viewingMedia state set, should open dialog now');
@@ -1053,7 +892,7 @@ export function ProjectTaskTracker({ projectId, members }: ProjectTaskTrackerPro
     }
 
     setFormErrors({});
-    
+
     // Normalize priority to P1-P5 format
     let normalizedPriority: TaskPriority = 'P2'; // Default
     if (editingTask.priority_label) {
@@ -1068,7 +907,7 @@ export function ProjectTaskTracker({ projectId, members }: ProjectTaskTrackerPro
       };
       normalizedPriority = priorityMap[editingTask.priority] || 'P2';
     }
-    
+
     const updates: UpdateTaskInput = {
       title: editingTask.title,
       description: editingTask.description,
@@ -1105,7 +944,7 @@ export function ProjectTaskTracker({ projectId, members }: ProjectTaskTrackerPro
 
     tasks.forEach(task => {
       let key = 'Unassigned';
-      
+
       switch (groupBy) {
         case 'status':
           key = task.status;
@@ -1406,8 +1245,8 @@ export function ProjectTaskTracker({ projectId, members }: ProjectTaskTrackerPro
               errors={formErrors}
             />
             <DialogFooter>
-              <Button 
-                variant="outline" 
+              <Button
+                variant="outline"
                 onClick={() => {
                   setIsCreateDialogOpen(false);
                   setFormErrors({});
@@ -1486,8 +1325,8 @@ export function ProjectTaskTracker({ projectId, members }: ProjectTaskTrackerPro
                           </th>
                         ))}
                         <th className="text-left px-6 py-4 font-medium text-sm text-muted-foreground whitespace-nowrap w-[80px] relative">
-                          <Dialog 
-                            open={isCustomColumnDialogOpen} 
+                          <Dialog
+                            open={isCustomColumnDialogOpen}
                             onOpenChange={(open) => {
                               setIsCustomColumnDialogOpen(open);
                               if (!open) {
@@ -1588,209 +1427,209 @@ export function ProjectTaskTracker({ projectId, members }: ProjectTaskTrackerPro
                       </tr>
                     </thead>
                     <tbody>
-                        {groupTasks.length === 0 ? (
-                          <tr>
-                            <td colSpan={10 + customProperties.length} className="px-6 py-8 text-center text-muted-foreground">
-                              No tasks found
+                      {groupTasks.length === 0 ? (
+                        <tr>
+                          <td colSpan={10 + customProperties.length} className="px-6 py-8 text-center text-muted-foreground">
+                            No tasks found
+                          </td>
+                        </tr>
+                      ) : (
+                        groupTasks.map((task) => (
+                          <tr key={task.id} className="border-b hover:bg-muted/50 transition-colors">
+                            <td className="px-6 py-4 whitespace-nowrap">
+                              <div className="font-medium text-muted-foreground">
+                                {task.task_number || '-'}
+                              </div>
                             </td>
-                          </tr>
-                        ) : (
-                          groupTasks.map((task) => (
-                            <tr key={task.id} className="border-b hover:bg-muted/50 transition-colors">
-                              <td className="px-6 py-4 whitespace-nowrap">
-                                <div className="font-medium text-muted-foreground">
-                                  {task.task_number || '-'}
+                            <td className="px-6 py-4">
+                              <div className="flex flex-col gap-2 min-w-[300px] max-w-[400px]">
+                                <div
+                                  className="font-medium cursor-pointer hover:text-primary transition-colors break-words"
+                                  onClick={() => handleViewTask(task)}
+                                >
+                                  {task.title}
                                 </div>
-                              </td>
-                              <td className="px-6 py-4">
-                                <div className="flex flex-col gap-2 min-w-[300px] max-w-[400px]">
-                                  <div
-                                    className="font-medium cursor-pointer hover:text-primary transition-colors break-words"
-                                    onClick={() => handleViewTask(task)}
-                                  >
-                                    {task.title}
+                                {task.description && (
+                                  <div className="text-sm text-muted-foreground line-clamp-2 break-words">
+                                    {task.description}
                                   </div>
-                                  {task.description && (
-                                    <div className="text-sm text-muted-foreground line-clamp-2 break-words">
-                                      {task.description}
+                                )}
+                              </div>
+                            </td>
+                            <td className="px-6 py-4 whitespace-nowrap">
+                              <Select
+                                value={task.status}
+                                onValueChange={(value) =>
+                                  handleUpdateTask(task.id, { status: value as TaskStatus })
+                                }
+                              >
+                                <SelectTrigger className="w-[140px]">
+                                  <div className="flex items-center gap-2">
+                                    {getStatusIcon(task.status)}
+                                    <SelectValue />
+                                  </div>
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value="todo">To Do</SelectItem>
+                                  <SelectItem value="in-progress">In Progress</SelectItem>
+                                  <SelectItem value="completed">Completed</SelectItem>
+                                </SelectContent>
+                              </Select>
+                            </td>
+                            <td className="px-6 py-4 whitespace-nowrap">
+                              <Select
+                                value={task.priority_label || task.priority || 'P2'}
+                                onValueChange={(value) =>
+                                  handleUpdateTask(task.id, { priority: value as TaskPriority })
+                                }
+                              >
+                                <SelectTrigger className="w-[130px] min-w-[130px]">
+                                  <Badge className={getPriorityColor(task.priority_label || task.priority || 'P2') + ' whitespace-nowrap'}>
+                                    <SelectValue />
+                                  </Badge>
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value="P1">P1 (Highest)</SelectItem>
+                                  <SelectItem value="P2">P2 (High)</SelectItem>
+                                  <SelectItem value="P3">P3 (Medium)</SelectItem>
+                                  <SelectItem value="P4">P4 (Low)</SelectItem>
+                                  <SelectItem value="P5">P5 (Lowest)</SelectItem>
+                                </SelectContent>
+                              </Select>
+                            </td>
+                            <td className="px-6 py-4 whitespace-nowrap">
+                              <Input
+                                type="text"
+                                defaultValue={task.assigned_team || ''}
+                                key={`${task.id}-team-${task.assigned_team || ''}`} // Force re-render when value changes
+                                onBlur={(e) => {
+                                  const value = e.target.value.trim();
+                                  handleUpdateTask(task.id, { assigned_team: value || undefined });
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.currentTarget.blur();
+                                  }
+                                }}
+                                placeholder="Team name"
+                                className="w-[140px]"
+                              />
+                            </td>
+                            <td className="px-6 py-4 whitespace-nowrap">
+                              <Select
+                                value={task.assigned_to || '__unassigned__'}
+                                onValueChange={(value) =>
+                                  handleUpdateTask(task.id, { assigned_to: value === '__unassigned__' ? undefined : value })
+                                }
+                              >
+                                <SelectTrigger className="w-[220px] min-w-[220px] max-w-[220px]">
+                                  {task.assignee ? (
+                                    <div className="flex items-center gap-2 min-w-0 w-full">
+                                      <Avatar className="h-5 w-5 flex-shrink-0">
+                                        <AvatarImage src={task.assignee.avatar_url} />
+                                        <AvatarFallback>
+                                          {task.assignee.full_name?.[0]?.toUpperCase() || '?'}
+                                        </AvatarFallback>
+                                      </Avatar>
+                                      <span className="truncate flex-1 min-w-0">{task.assignee.full_name}</span>
                                     </div>
+                                  ) : (
+                                    <SelectValue placeholder="Unassigned" />
                                   )}
-                                </div>
-                              </td>
-                              <td className="px-6 py-4 whitespace-nowrap">
-                                <Select
-                                  value={task.status}
-                                  onValueChange={(value) =>
-                                    handleUpdateTask(task.id, { status: value as TaskStatus })
-                                  }
-                                >
-                                  <SelectTrigger className="w-[140px]">
-                                    <div className="flex items-center gap-2">
-                                      {getStatusIcon(task.status)}
-                                      <SelectValue />
-                                    </div>
-                                  </SelectTrigger>
-                                  <SelectContent>
-                                    <SelectItem value="todo">To Do</SelectItem>
-                                    <SelectItem value="in-progress">In Progress</SelectItem>
-                                    <SelectItem value="completed">Completed</SelectItem>
-                                  </SelectContent>
-                                </Select>
-                              </td>
-                              <td className="px-6 py-4 whitespace-nowrap">
-                                <Select
-                                  value={task.priority_label || task.priority || 'P2'}
-                                  onValueChange={(value) =>
-                                    handleUpdateTask(task.id, { priority: value as TaskPriority })
-                                  }
-                                >
-                                  <SelectTrigger className="w-[130px] min-w-[130px]">
-                                    <Badge className={getPriorityColor(task.priority_label || task.priority || 'P2') + ' whitespace-nowrap'}>
-                                      <SelectValue />
-                                    </Badge>
-                                  </SelectTrigger>
-                                  <SelectContent>
-                                    <SelectItem value="P1">P1 (Highest)</SelectItem>
-                                    <SelectItem value="P2">P2 (High)</SelectItem>
-                                    <SelectItem value="P3">P3 (Medium)</SelectItem>
-                                    <SelectItem value="P4">P4 (Low)</SelectItem>
-                                    <SelectItem value="P5">P5 (Lowest)</SelectItem>
-                                  </SelectContent>
-                                </Select>
-                              </td>
-                              <td className="px-6 py-4 whitespace-nowrap">
-                                <Input
-                                  type="text"
-                                  defaultValue={task.assigned_team || ''}
-                                  key={`${task.id}-team-${task.assigned_team || ''}`} // Force re-render when value changes
-                                  onBlur={(e) => {
-                                    const value = e.target.value.trim();
-                                    handleUpdateTask(task.id, { assigned_team: value || undefined });
-                                  }}
-                                  onKeyDown={(e) => {
-                                    if (e.key === 'Enter') {
-                                      e.currentTarget.blur();
-                                    }
-                                  }}
-                                  placeholder="Team name"
-                                  className="w-[140px]"
-                                />
-                              </td>
-                              <td className="px-6 py-4 whitespace-nowrap">
-                                <Select
-                                  value={task.assigned_to || '__unassigned__'}
-                                  onValueChange={(value) =>
-                                    handleUpdateTask(task.id, { assigned_to: value === '__unassigned__' ? undefined : value })
-                                  }
-                                >
-                                  <SelectTrigger className="w-[220px] min-w-[220px] max-w-[220px]">
-                                    {task.assignee ? (
-                                      <div className="flex items-center gap-2 min-w-0 w-full">
-                                        <Avatar className="h-5 w-5 flex-shrink-0">
-                                          <AvatarImage src={task.assignee.avatar_url} />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value="__unassigned__">Unassigned</SelectItem>
+                                  {members.map((member) => (
+                                    <SelectItem key={member.user_id} value={member.user_id}>
+                                      <div className="flex items-center gap-2">
+                                        <Avatar className="h-5 w-5">
+                                          <AvatarImage src={member.user.avatar_url} />
                                           <AvatarFallback>
-                                            {task.assignee.full_name?.[0]?.toUpperCase() || '?'}
+                                            {member.user.full_name?.[0]?.toUpperCase() || '?'}
                                           </AvatarFallback>
                                         </Avatar>
-                                        <span className="truncate flex-1 min-w-0">{task.assignee.full_name}</span>
+                                        {member.user.full_name || 'Unknown'}
                                       </div>
-                                    ) : (
-                                      <SelectValue placeholder="Unassigned" />
-                                    )}
-                                  </SelectTrigger>
-                                  <SelectContent>
-                                    <SelectItem value="__unassigned__">Unassigned</SelectItem>
-                                    {members.map((member) => (
-                                      <SelectItem key={member.user_id} value={member.user_id}>
-                                        <div className="flex items-center gap-2">
-                                          <Avatar className="h-5 w-5">
-                                            <AvatarImage src={member.user.avatar_url} />
-                                            <AvatarFallback>
-                                              {member.user.full_name?.[0]?.toUpperCase() || '?'}
-                                            </AvatarFallback>
-                                          </Avatar>
-                                          {member.user.full_name || 'Unknown'}
-                                        </div>
-                                      </SelectItem>
-                                    ))}
-                                  </SelectContent>
-                                </Select>
-                              </td>
-                              <td className="px-6 py-4 whitespace-nowrap">
-                                <Input
-                                  type="datetime-local"
-                                  value={task.due_date ? new Date(task.due_date).toISOString().slice(0, 16) : ''}
-                                  onChange={(e) => {
-                                    const value = e.target.value;
-                                    handleUpdateTask(task.id, { 
-                                      due_date: value ? new Date(value).toISOString() : undefined 
-                                    });
-                                  }}
-                                  className="w-[200px]"
-                                />
-                              </td>
-                              <td className="px-6 py-4">
-                                <div className="flex gap-2 flex-wrap max-w-[200px] overflow-hidden">
-                                  {task.supporting_links?.map((link, idx) => (
-                                    <a
-                                      key={idx}
-                                      href={link}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="text-xs text-blue-600 hover:underline truncate flex items-center gap-1 max-w-full"
-                                      title={link}
-                                    >
-                                      🔗 <span className="truncate">{link}</span>
-                                    </a>
+                                    </SelectItem>
                                   ))}
-                                </div>
-                              </td>
-                              <td className="px-6 py-4">
-                                <div className="flex gap-2 flex-wrap max-w-[250px] overflow-hidden">
-                                  {task.tags?.map((tag, idx) => (
-                                    <Badge key={idx} variant="secondary" className="text-xs whitespace-nowrap">
-                                      {tag}
-                                    </Badge>
-                                  ))}
-                                </div>
-                              </td>
-                              {customProperties.map((prop) => {
-                                const value = task.custom_properties?.[prop.property_name];
-                                return (
-                                  <td key={prop.id} className="px-6 py-4 whitespace-nowrap">
-                                    {renderCustomPropertyCell(task.id, prop, value)}
-                                  </td>
-                                );
-                              })}
-                              <td className="px-6 py-4 whitespace-nowrap">
-                                <DropdownMenu>
-                                  <DropdownMenuTrigger asChild>
-                                    <Button variant="ghost" size="sm">
-                                      <MoreVertical className="h-4 w-4" />
-                                    </Button>
-                                  </DropdownMenuTrigger>
-                                  <DropdownMenuContent align="end">
-                                    <DropdownMenuItem onClick={() => handleEditTask(task)}>
-                                      <Edit className="h-4 w-4 mr-2" />
-                                      Edit
-                                    </DropdownMenuItem>
-                                    <DropdownMenuSeparator />
-                                    <DropdownMenuItem
-                                      onClick={() => handleDeleteTask(task.id)}
-                                      className="text-red-600"
-                                    >
-                                      <Trash2 className="h-4 w-4 mr-2" />
-                                      Delete
-                                    </DropdownMenuItem>
-                                  </DropdownMenuContent>
-                                </DropdownMenu>
-                              </td>
-                            </tr>
-                          ))
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
+                                </SelectContent>
+                              </Select>
+                            </td>
+                            <td className="px-6 py-4 whitespace-nowrap">
+                              <Input
+                                type="datetime-local"
+                                value={task.due_date ? new Date(task.due_date).toISOString().slice(0, 16) : ''}
+                                onChange={(e) => {
+                                  const value = e.target.value;
+                                  handleUpdateTask(task.id, {
+                                    due_date: value ? new Date(value).toISOString() : undefined
+                                  });
+                                }}
+                                className="w-[200px]"
+                              />
+                            </td>
+                            <td className="px-6 py-4">
+                              <div className="flex gap-2 flex-wrap max-w-[200px] overflow-hidden">
+                                {task.supporting_links?.map((link, idx) => (
+                                  <a
+                                    key={idx}
+                                    href={link}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-xs text-blue-600 hover:underline truncate flex items-center gap-1 max-w-full"
+                                    title={link}
+                                  >
+                                    🔗 <span className="truncate">{link}</span>
+                                  </a>
+                                ))}
+                              </div>
+                            </td>
+                            <td className="px-6 py-4">
+                              <div className="flex gap-2 flex-wrap max-w-[250px] overflow-hidden">
+                                {task.tags?.map((tag, idx) => (
+                                  <Badge key={idx} variant="secondary" className="text-xs whitespace-nowrap">
+                                    {tag}
+                                  </Badge>
+                                ))}
+                              </div>
+                            </td>
+                            {customProperties.map((prop) => {
+                              const value = task.custom_properties?.[prop.property_name];
+                              return (
+                                <td key={prop.id} className="px-6 py-4 whitespace-nowrap">
+                                  {renderCustomPropertyCell(task.id, prop, value)}
+                                </td>
+                              );
+                            })}
+                            <td className="px-6 py-4 whitespace-nowrap">
+                              <DropdownMenu>
+                                <DropdownMenuTrigger asChild>
+                                  <Button variant="ghost" size="sm">
+                                    <MoreVertical className="h-4 w-4" />
+                                  </Button>
+                                </DropdownMenuTrigger>
+                                <DropdownMenuContent align="end">
+                                  <DropdownMenuItem onClick={() => handleEditTask(task)}>
+                                    <Edit className="h-4 w-4 mr-2" />
+                                    Edit
+                                  </DropdownMenuItem>
+                                  <DropdownMenuSeparator />
+                                  <DropdownMenuItem
+                                    onClick={() => handleDeleteTask(task.id)}
+                                    className="text-red-600"
+                                  >
+                                    <Trash2 className="h-4 w-4 mr-2" />
+                                    Delete
+                                  </DropdownMenuItem>
+                                </DropdownMenuContent>
+                              </DropdownMenu>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
               </CardContent>
             </Card>
           ))}
@@ -1852,8 +1691,8 @@ export function ProjectTaskTracker({ projectId, members }: ProjectTaskTrackerPro
             />
           )}
           <DialogFooter>
-            <Button 
-              variant="outline" 
+            <Button
+              variant="outline"
               onClick={() => {
                 setIsEditDialogOpen(false);
                 setEditingTask(null);
@@ -1888,7 +1727,7 @@ export function ProjectTaskTracker({ projectId, members }: ProjectTaskTrackerPro
         customProperties={customProperties}
         members={members}
       />
-      
+
       {/* Media Viewer - Always render for Radix UI Dialog to work */}
       <MediaViewer
         isOpen={!!viewingMedia}

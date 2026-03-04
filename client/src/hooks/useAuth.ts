@@ -1,32 +1,24 @@
-import { useState, useEffect } from 'react';
-import { User } from '@supabase/supabase-js';
-import { supabase } from '@/lib/supabase';
+import { useAuthActions, useAuthToken } from "@convex-dev/auth/react";
+import { useEffect, useState } from "react";
 
 export function useAuth() {
-    const [user, setUser] = useState<User | null>(null);
-    const [loading, setLoading] = useState(true);
+  const token = useAuthToken();
+  const [loading, setLoading] = useState(true);
 
-    useEffect(() => {
-        // Get initial session
-        supabase.auth.getSession().then(({ data: { session } }) => {
-            setUser(session?.user ?? null);
-            setLoading(false);
-        });
+  useEffect(() => {
+    // When token resolves to string or null, we're done loading.
+    setLoading(token === undefined);
+  }, [token]);
 
-        // Listen for changes
-        const {
-            data: { subscription },
-        } = supabase.auth.onAuthStateChange((_event, session) => {
-            setUser(session?.user ?? null);
-            setLoading(false);
-        });
+  // For now we just expose presence of a token as auth state.
+  // You can later extend this to fetch the current user via a Convex query.
+  const isAuthenticated = !!token;
 
-        return () => subscription.unsubscribe();
-    }, []);
-
-    return {
-        user,
-        loading,
-        isAuthenticated: !!user,
-    };
+  return {
+    user: null,
+    loading,
+    isAuthenticated,
+    // Re-export actions for convenience in components if needed.
+    ...useAuthActions(),
+  };
 }
